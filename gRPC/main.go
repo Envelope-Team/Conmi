@@ -7,6 +7,7 @@ import (
     "net"
 
     api "Server/api"
+    "Server/cryptowallet"
     "google.golang.org/grpc"
     //"google.golang.org/grpc/codes"
     //"google.golang.org/grpc/status"
@@ -19,8 +20,9 @@ type userServer struct{
 func (s *userServer)CryptoBuy(ctx context.Context,req *api.CryptoBuyRequest)(*api.CryptoCheque,error){
     log.Printf("Получен запрос GetUser, ID: %d", req.GetName)
     log.Printf("Получен запрос на цену, ID: %d", req.Purchase)
+    Addr:=cryptowallet.GetAddr()
     return &api.CryptoCheque{
-        AccNumber: "193",
+        AccNumber: Addr,
         Price: 5,
     },nil
 }
