@@ -1,4 +1,4 @@
-module example.com/grpc-demo
+module Server
 
 go 1.25.0
 

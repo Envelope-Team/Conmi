@@ -6,7 +6,7 @@ import (
     "log"
     "net"
 
-    api "example.com/grpc-demo/api"
+    api "Server/api"
     "google.golang.org/grpc"
     //"google.golang.org/grpc/codes"
     //"google.golang.org/grpc/status"

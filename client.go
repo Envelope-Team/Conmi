@@ -5,7 +5,7 @@ import (
     "log"
     "time"
 
-    api "example.com/grpc-demo/api"
+    api "Server/api"
 
     "google.golang.org/grpc"
     "google.golang.org/grpc/credentials/insecure"
