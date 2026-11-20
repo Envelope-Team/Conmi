@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	//"strings"
+	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -617,4 +617,27 @@ func (s *Store) ListPaymentsByOrder(
 
 	return payments, rows.Err()
 }
+//Инициализация базы данных
+func InitDB()(*Store,error){
+    ctx,cancel:= context.WithTimeout(
+       context.Background(),
+       30*time.Second,
+    )
+    defer cancel()
 
+    err:=CreateDatabase(ctx,os.Getenv("PG_ADMIN_DSN"),"crypto_payments")
+    if err !=nil{
+       return nil,err
+    }
+    
+    db,err:=Open(ctx,os.Getenv("DATABASE_URL"))
+    if err !=nil{
+       return nil,err
+    }
+
+    err = db.Migrate(ctx);if err !=nil{
+       fmt.Println("Таблица уже существует")
+       return db,nil
+    }
+    return db,nil
+}

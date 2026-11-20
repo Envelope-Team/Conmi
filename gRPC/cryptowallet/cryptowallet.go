@@ -2,6 +2,7 @@ package cryptowallet
 
 import (
 	"fmt"
+    "os"
 
 	"crypto/sha256"
     "github.com/mr-tron/base58"
@@ -107,9 +108,9 @@ func generateTRONAddress(
 
     return base58.Encode(addressBytes), nil
 }
-
+//Получение адреса для оплаты
 func GetAddr()string{
-    xpub:=""
+    xpub:=os.Getenv("xpubBit")
     index:=1
     uindex:=uint32(index)
     key,err:=publicChildKey(xpub,uindex)
