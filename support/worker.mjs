@@ -2,9 +2,65 @@ const digest = async value => Array.from(new Uint8Array(await crypto.subtle.dige
 const escape = value => String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const field = '<label>Сообщение / Message<textarea name="message" required maxlength="2000"></textarea></label><button>Отправить / Send</button>';
 const headers={'Cache-Control':'no-store','Referrer-Policy':'same-origin','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
-function page(body){return new Response('<!doctype html><html lang="ru"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Conmi Support</title><link rel=stylesheet href="/assets/site.css"><main class="shell support-chat"><a href="/">♡ Conmi</a><h1>Поддержка / Support</h1>'+body+'</main></html>',{headers:{...headers,'Content-Type':'text/html;charset=utf-8'}})}
+function page(body,status=200){return new Response('<!doctype html><html lang="ru"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Conmi Support</title><link rel=stylesheet href="/assets/site.css"><main class="shell support-chat"><a href="/">♡ Conmi</a><h1>Поддержка / Support</h1>'+body+'</main></html>',{status,headers:{...headers,'Content-Type':'text/html;charset=utf-8'}})}
 function deny(status){return new Response(null,{status,headers})}
 function deskNotice(message){return page('<p>'+escape(message)+'</p><a href="/desk">Вернуться в кабинет</a>')}
+
+// ---------------------------------------------------------------------------
+// Ограничение частоты запросов
+// ---------------------------------------------------------------------------
+// Раньше любые формы и API принимали запросы без ограничений:
+//  - /ticket/open создавал обращение на каждый POST. Скрипт мог создать
+//    тысячи обращений, а кабинет /desk показывает только 200 последних, так
+//    что настоящие обращения тонули в мусоре;
+//  - /api/request создавал запись в D1 на каждый вызов;
+//  - пароль кабинета /desk можно было перебирать без задержек;
+//  - код обращения в /ticket/open тоже можно было подбирать сколько угодно.
+// Теперь счётчики хранятся в D1 (таблица rate) с фиксированным окном. Адрес
+// клиента берётся из CF-Connecting-IP: этот заголовок выставляет сам Cloudflare,
+// клиент подделать его не может. В базу пишется не IP, а SHA-256 от него и
+// названия лимита, чтобы не хранить адреса пользователей в открытом виде.
+const LIMITS={
+  newTicket:{count:5,window:3600},     // новые обращения с сайта: 5 в час
+  apiRequest:{count:10,window:3600},   // обращения от устройств: 10 в час
+  message:{count:30,window:3600},      // сообщения пользователя в переписке: 30 в час
+  caseKey:{count:20,window:3600},      // попытки ввести код обращения: 20 в час
+  deskAuth:{count:10,window:900},      // неверные пароли кабинета: 10 за 15 минут
+};
+let rateReady=false;
+async function ensureRate(db){
+  // Таблица создаётся лениво, чтобы после обновления Worker не нужно было
+  // вручную выполнять миграцию. В schema.sql она тоже описана.
+  if(rateReady)return;
+  await db.prepare('CREATE TABLE IF NOT EXISTS rate(key TEXT NOT NULL,bucket INTEGER NOT NULL,count INTEGER NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(key,bucket))').run();
+  rateReady=true;
+}
+const clientIp=req=>req.headers.get('CF-Connecting-IP')||'unknown';
+async function rateKey(req,name){return digest(name+'|'+clientIp(req));}
+// Засчитать попытку. Возвращает false, если лимит уже превышен.
+async function hit(db,req,name){
+  await ensureRate(db);
+  const {count,window}=LIMITS[name],now=Math.floor(Date.now()/1000),bucket=Math.floor(now/window);
+  const row=await db.prepare('INSERT INTO rate(key,bucket,count,expires) VALUES(?,?,1,?) ON CONFLICT(key,bucket) DO UPDATE SET count=count+1 RETURNING count')
+    .bind(await rateKey(req,name),bucket,(bucket+1)*window).first();
+  // Примерно в одном запросе из 50 удаляем истёкшие счётчики, чтобы таблица не росла.
+  if(Math.random()<0.02)await db.prepare('DELETE FROM rate WHERE expires<?').bind(now).run();
+  return row.count<=count;
+}
+// Проверить, не исчерпан ли лимит, не засчитывая попытку. Нужно для пароля
+// кабинета: считаются только неудачные попытки, а не каждый вход.
+async function exhausted(db,req,name){
+  await ensureRate(db);
+  const {count,window}=LIMITS[name],bucket=Math.floor(Date.now()/1000/window);
+  const row=await db.prepare('SELECT count FROM rate WHERE key=? AND bucket=?').bind(await rateKey(req,name),bucket).first();
+  return !!row&&row.count>=count;
+}
+function tooMany(html){
+  const body='<p>Слишком много попыток. Подождите и повторите позже. / Too many attempts. Please try again later.</p>';
+  return html?new Response(page(body).body,{status:429,headers:{...headers,'Content-Type':'text/html;charset=utf-8','Retry-After':'3600'}})
+    :new Response(null,{status:429,headers:{...headers,'Retry-After':'3600'}});
+}
+
 function enterCase(key){
  return new Response(null,{status:303,headers:{...headers,Location:'/ticket','Set-Cookie':'__Host-case='+key+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000'}});
 }
@@ -20,26 +76,57 @@ function contactForm(english,previous,error='',quick=null){
  <button>${say('Показать стоимость','Show price')}</button></form>
  ${quick?.valid?'<p role="status"><strong>'+say('Разблокировка без ожидания — 3 $','Unlock without waiting — $3')+'</strong></p><p>'+say('Оплата появится позже. Пока снятие ограничений можно запросить в приложении.','Payments are coming later. For now, request an unlock in the app.')+'</p>':''}</section>`; return new Response('<!doctype html><html lang="'+(english?'en':'ru')+'"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>'+say('Поддержка Conmi','Conmi Support')+'</title><link rel=stylesheet href="/assets/site.css"><main class="shell support-chat"><a href="/">♡ Conmi</a><a class="chat-lang" href="?lang='+(english?'ru':'en')+'">'+(english?'RU':'EN')+'</a>'+body+quickPanel+'</main></html>',{headers:{...headers,'Content-Type':'text/html;charset=utf-8'}});
 }
-export default {async fetch(req,env){
+
+// Срок хранения обращений: через 60 дней после окончания срока обращения его
+// переписка удаляется. Раньше обращения и сообщения хранились бессрочно.
+const RETENTION_MS=60*86400000;
+async function purge(db){
+  const cutoff=Date.now()-RETENTION_MS;
+  await db.batch([
+    db.prepare('DELETE FROM messages WHERE ticket IN (SELECT id FROM tickets WHERE expires<?)').bind(cutoff),
+    db.prepare('DELETE FROM tickets WHERE expires<?').bind(cutoff),
+  ]);
+  await ensureRate(db);
+  await db.prepare('DELETE FROM rate WHERE expires<?').bind(Math.floor(Date.now()/1000)).run();
+}
+
+export default {
+async scheduled(event,env,ctx){ctx.waitUntil(purge(env.DB));},
+async fetch(req,env){
  const url=new URL(req.url),path=url.pathname;
  const staff=path==='/desk'||path.startsWith('/desk/');
  if(!staff && !['/ticket','/ticket/open','/api/request','/api/status','/api/ack'].includes(path))return env.ASSETS.fetch(req);
+ const db=env.DB;
  if(staff){
+   // Защита пароля кабинета от перебора: после 10 неверных паролей с одного
+   // адреса за 15 минут кабинет для этого адреса временно закрыт. Попытки без
+   // заголовка Authorization (первый заход браузера) не считаются.
+   if(await exhausted(db,req,'deskAuth'))return tooMany(false);
    const expected=env.STAFF_PASSWORD && 'Basic '+btoa('support:'+env.STAFF_PASSWORD);
-   if(!expected || await digest(req.headers.get('Authorization')||'')!==await digest(expected))return new Response(null,{status:401,headers:{...headers,'WWW-Authenticate':'Basic realm="Conmi Support"'}});
+   const given=req.headers.get('Authorization')||'';
+   // Сравниваем SHA-256 от обеих строк: время сравнения не зависит от того,
+   // сколько символов пароля совпало.
+   if(!expected || await digest(given)!==await digest(expected)){
+     if(given)await hit(db,req,'deskAuth');
+     return new Response(null,{status:401,headers:{...headers,'WWW-Authenticate':'Basic realm="Conmi Support"'}});
+   }
  }
  const post=req.method==='POST';
  if(!post && req.method!=='GET')return deny(405);
  if(post && !path.startsWith('/api/')){
    const origin=req.headers.get('Origin');
    const sameSiteForm=(origin===null||origin==='null')&&req.headers.get('Sec-Fetch-Site')==='same-origin';
-   if(origin!==url.origin&&!sameSiteForm)return new Response(page('<p>Откройте форму на сайте Conmi и повторите отправку.</p><a href="/ticket/open">Написать в поддержку / Contact support</a>').body,{status:403,headers:{...headers,'Content-Type':'text/html;charset=utf-8'}});
+   if(origin!==url.origin&&!sameSiteForm)return page('<p>Откройте форму на сайте Conmi и повторите отправку.</p><a href="/ticket/open">Написать в поддержку / Contact support</a>',403);
  }
- const db=env.DB;
  if(path==='/api/request'){
    if(!post || !req.headers.get('Content-Type')?.startsWith('application/json'))return deny(405);
-   const b=await req.json();
-   if(!/^[A-F0-9]{16}$/.test(b.client)||!/^\d{13}$/.test(b.session)||!Number.isSafeInteger(b.expires)||b.expires<=Date.now()||b.expires>Date.now()+31*86400000)return deny(400);
+   // Раньше тело null, массив или битый JSON роняли Worker с ошибкой 500
+   // (TypeError при обращении к b.client). Теперь это 400.
+   let b;
+   try{b=await req.json();}catch{return deny(400);}
+   if(!b||typeof b!=='object'||Array.isArray(b))return deny(400);
+   if(typeof b.client!=='string'||!/^[A-F0-9]{16}$/.test(b.client)||!/^\d{13}$/.test(String(b.session))||!Number.isSafeInteger(b.expires)||b.expires<=Date.now()||b.expires>Date.now()+31*86400000)return deny(400);
+   if(!await hit(db,req,'apiRequest'))return tooMany(false);
    const id=crypto.randomUUID(),reader=crypto.randomUUID(),device=crypto.randomUUID();
    await db.prepare('INSERT INTO tickets(id,client,session,expires,reader,device) VALUES(?,?,?,?,?,?)').bind(id,b.client,String(b.session),b.expires,await digest(reader),await digest(device)).run();
    return Response.json({id,reader,device},{headers});
@@ -67,6 +154,7 @@ export default {async fetch(req,env){
    if(data.has('message')){
      const msg=String(data.get('message')).trim();
      if(!msg||msg.length>2000)return contactForm(english,previous,english?'Enter a message (up to 2000 characters).':'Введите сообщение до 2000 символов.');
+     if(!await hit(db,req,'newTicket'))return tooMany(true);
      const id=crypto.randomUUID(),reader=crypto.randomUUID();
      await db.batch([
        db.prepare('INSERT INTO tickets(id,client,session,expires,reader,device) VALUES(?,?,?,?,?,?)').bind(id,'Web','web',Date.now()+30*86400000,await digest(reader),await digest(crypto.randomUUID())),
@@ -74,6 +162,9 @@ export default {async fetch(req,env){
      ]);
      return enterCase(id+'.'+reader);
    }
+   // Каждая попытка ввести код обращения засчитывается в лимит. Подобрать
+   // 122-битный секрет и так невозможно, но лимит не даёт нагружать D1 перебором.
+   if(!await hit(db,req,'caseKey'))return tooMany(true);
    const key=String(data.get('key')||'').trim();
    const [id,secret]=key.split('.');
    if(!/^[a-f0-9-]{36}\.[a-f0-9-]{36}$/i.test(key)||!await db.prepare('SELECT id FROM tickets WHERE id=? AND reader=?').bind(id,await digest(secret)).first())
@@ -108,6 +199,9 @@ export default {async fetch(req,env){
    else {
      const msg=String(f.get('message')||'').trim();
      if(!msg||msg.length>2000)return deny(400);
+     // Сообщения пользователя тоже ограничены, иначе одно обращение можно
+     // забить тысячами сообщений. Ответы оператора не ограничиваются.
+     if(!staff&&!await hit(db,req,'message'))return tooMany(true);
      await db.prepare('INSERT INTO messages(ticket,author,body) VALUES(?,?,?)').bind(t.id,staff?'Conmi':'User',msg).run();
    }
    return Response.redirect(url.href,303);
