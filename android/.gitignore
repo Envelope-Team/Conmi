@@ -1,0 +1,14 @@
+conmi-build-*/
+*.apk
+*.idsig
+*.p12
+*.jks
+*.keystore
+*.pem
+*.key
+*.sqlite*
+*.db*
+.env*
+.ssh/
+backup*/
+local.properties

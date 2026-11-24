@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="btnLimit" type="id" />
+    <item name="btnNight" type="id" />
+    <item name="btnProtection" type="id" />
+    <item name="btnLock" type="id" />
+    <item name="btnBack" type="id" />
+    <item name="etLimit" type="id" />
+    <item name="btnSave" type="id" />
+    <item name="cbNight" type="id" />
+    <item name="etFrom" type="id" />
+    <item name="etTo" type="id" />
+    <item name="swInternet" type="id" />
+    <item name="cbProtect" type="id" />
+    <item name="etPin" type="id" />
+</resources>

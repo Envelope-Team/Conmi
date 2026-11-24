@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.KLETb" parent="android:Theme.Material.Light.NoActionBar" />
+<style name="Ice" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorBackground">#E3F2FE</item><item name="android:windowBackground">#E3F2FE</item><item name="android:colorAccent">#126AC5</item><item name="android:statusBarColor">#E3F2FE</item><item name="android:windowLightStatusBar">true</item></style>
+<style name="Plum" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorBackground">#F5EEE9</item><item name="android:windowBackground">#F5EEE9</item><item name="android:colorAccent">#7B3979</item><item name="android:statusBarColor">#F5EEE9</item><item name="android:windowLightStatusBar">true</item></style>
+<style name="Graphite" parent="android:Theme.Material.NoActionBar"><item name="android:colorBackground">#23262A</item><item name="android:windowBackground">#23262A</item><item name="android:colorAccent">#55E0F5</item><item name="android:statusBarColor">#23262A</item><item name="android:windowLightStatusBar">false</item></style>
+</resources>

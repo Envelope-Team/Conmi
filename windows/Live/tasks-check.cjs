@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),crypto=require('crypto').webcrypto;
+function client(data={}){const els={},events={};const ctx=vm.createContext({crypto,localStorage:{getItem:k=>data[k]||null,setItem:(k,v)=>data[k]=v},document:{documentElement:{},body:{dataset:{}},querySelector:s=>els[s]??={textContent:'',innerHTML:'',focus(){},querySelectorAll(){return[]}},addEventListener:(n,f)=>(events[n]??=[]).push(f)},setTimeout(){}});vm.runInContext(fs.readFileSync(__dirname+'/friendly.js','utf8'),ctx);return{ctx,els,data,events,run:s=>vm.runInContext(s,ctx)};}
+const a=client(),b=client();assert.notEqual(a.run('state.clientCode'),b.run('state.clientCode'));assert.equal(client(a.data).run('state.clientCode'),a.run('state.clientCode'));
+const packet={kind:'conmi-task-1',id:a.run('newId()'),from:a.run('state.clientCode'),to:b.run('state.clientCode'),text:'Прочитать главу <script>alert(1)</script>'};b.ctx.raw=JSON.stringify(packet);b.run('state.tasks.push(decodeTask(raw));save()');
+assert.throws(()=>b.run('decodeTask(raw)'),/уже/);a.ctx.raw=JSON.stringify(packet);assert.throws(()=>a.run('decodeTask(raw)'),/другому/);
+b.run("page='tasks';render()");assert(b.els.main.innerHTML.includes('&lt;script&gt;'));assert(!b.els.main.innerHTML.includes('<script>'));
+const click=status=>{const button={dataset:{taskId:packet.id,taskStatus:status},hasAttribute(){return false}};for(const fn of b.events.click)fn({target:{closest:()=>button}})};
+click('done');assert.equal(b.run('state.tasks[0].status'),'pending');click('accepted');assert.equal(b.run('state.tasks[0].status'),'accepted');click('done');assert.equal(b.run('state.tasks[0].status'),'done');assert.equal(client(b.data).run('state.tasks[0].status'),'done');
+b.ctx.raw='{}';assert.throws(()=>b.run('decodeTask(raw)'));b.run("state.lang='en';render()");assert(b.els.main.innerHTML.includes('Recipient code'));
+console.log('PASS: separate identities, stable code, addressed import, duplicate rejection, escaped text, consent transitions, persistence, malformed input, EN.');

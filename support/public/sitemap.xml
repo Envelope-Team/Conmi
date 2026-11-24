@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://example.invalid/</loc></url>
+  <url><loc>https://example.invalid/recovery/</loc></url>
+  <url><loc>https://example.invalid/guides/</loc></url>
+  <url><loc>https://example.invalid/privacy/</loc></url>
+  <url><loc>https://example.invalid/help/</loc></url>
+  <url><loc>https://example.invalid/en/</loc></url>
+  <url><loc>https://example.invalid/en/recovery/</loc></url>
+  <url><loc>https://example.invalid/en/guides/</loc></url>
+  <url><loc>https://example.invalid/en/privacy/</loc></url>
+  <url><loc>https://example.invalid/en/help/</loc></url>
+</urlset>

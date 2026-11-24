@@ -1,0 +1,108 @@
+import {DatabaseSync} from 'node:sqlite';
+import assert from 'node:assert/strict';
+import {randomUUID as id} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {fileURLToPath} from 'node:url';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {mkdtempSync} from 'node:fs';
+import {setTimeout as sleep} from 'node:timers/promises';
+const db=mkdtempSync(join(tmpdir(),'conmi-'))+'/qa.db',port=19873,base='http://127.0.0.1:'+port;
+let proc;
+async function start(){proc=spawn(process.execPath,[fileURLToPath(new URL('../chat-server/server.mjs',import.meta.url))],{env:{...process.env,PORT:String(port),CHAT_DB:db}});for(let i=0;i<100;i++){try{await fetch(base);return}catch{await sleep(25)}}throw Error('startup')}
+async function stop(){let wait=once(proc,'exit');proc.kill();await wait}
+const owner=id(),guest=id(),invite=id(),room=id();let count=0;
+async function call(action,token,data={},status=200){let r=await fetch(base+'/'+room+'/'+action,{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(data)});assert.equal(r.status,status,action);count++;return r.json()}
+const legacyId=id(), legacyToken=id(),legacyOwner=id();
+const before=new DatabaseSync(db);
+before.exec('CREATE TABLE rooms(id TEXT PRIMARY KEY,data TEXT NOT NULL)');
+const legacyLog=[{id:id(),text:'До обновления',owner:true}];
+const unfinished=id(),oldInvite=id();
+const insert=before.prepare('INSERT INTO rooms VALUES(?,?)');
+insert.run(legacyId,JSON.stringify({owner:legacyOwner,guest:legacyToken,task:'Старое задание',messages:legacyLog}));
+insert.run(unfinished,JSON.stringify({owner:legacyOwner,invite:oldInvite,task:'Открытое приглашение',messages:[]}));
+before.close();
+try{
+await start();
+async function post(path,token,data,status=200){
+  const res=await fetch(base+path,{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(data)});
+  assert.equal(res.status,status,path);count++;return res.json();
+}
+assert.deepEqual((await post('/'+legacyId+'/read',legacyToken,{})).messages,legacyLog);
+assert.equal((await post('/'+unfinished+'/preview',oldInvite,{})).task,'Открытое приглашение');
+const migratedCode=(await post('/'+unfinished+'/read',legacyOwner,{})).code;
+assert.equal((await post('/invites/resolve','',{code:migratedCode})).invite,oldInvite);
+const template={author:'Ира',text:'Тихий вечер',plan:{kind:'apps',group:'Видео',days:3,minutes:45}};
+const rid=id(), secret=id(), create={...template,invite:secret};
+const {code}=await post('/'+rid+'/create',owner,create);
+assert.match(code,/^CN-(?:[2-9A-HJ-NP-Z]{4}-){2}[2-9A-HJ-NP-Z]{4}$/);
+assert.equal((await post('/'+rid+'/create',owner,create)).code,code);
+await stop();await start();
+let pv=await post('/invites/resolve','',{code:code.toLowerCase()});
+assert.equal(pv.invite,secret);assert.equal(pv.author,'Ира');assert.deepEqual(pv.plan,template.plan);
+await post('/invites/resolve','',{code:'invalid'},404);
+await post('/'+rid+'/accept',guest,{invite:secret},409);
+const terms={invite:secret,confirmPlan:true,name:'Алекс',apps:[{id:'org.example.video',group:'Видео',name:'Кино'}]};
+await post('/'+rid+'/accept',guest,{...terms,apps:[]},400);
+await post('/'+rid+'/accept',owner,terms,403);
+let first=await post('/'+rid+'/accept',guest,terms);
+assert.equal(first.rule.minutes,45);assert.equal(first.rule.state,'accepted');assert.deepEqual(first.rule.apps,terms.apps);
+assert.equal((await post('/'+rid+'/accept',guest,terms)).rule.id,first.rule.id);
+await post('/invites/resolve','',{code},404);
+assert.equal((await post('/'+rid+'/meta',owner,{})).name,'Алекс');
+await post('/'+rid+'/rename',owner,{name:'Ирина'});
+assert.equal((await post('/'+rid+'/meta',guest,{})).name,'Ирина');
+const other=id(), second=id(), next=await post('/'+other+'/create',owner,{...create,invite:second});
+assert.notEqual(code,next.code);
+await post('/'+other+'/decline',second,{});
+await post('/invites/resolve','',{code:next.code},404);
+assert.equal((await post('/'+other+'/read',owner,{})).declined,true);
+await post('/'+other+'/accept',id(),{invite:second,confirmPlan:true},403);
+for(const kind of ['night','internet','text']){
+  const room=id(),invite=id(),plan={kind,days:1,start:'23:00',end:'07:00'};
+  await post('/'+room+'/create',owner,{...template,plan,invite});
+  const accepted=await post('/'+room+'/accept',guest,{invite,confirmPlan:true});
+  assert.equal(accepted.rule.kind,kind);assert.equal(accepted.rule.until-accepted.rule.since,86400000);
+}
+const timed=id(), pin=id();
+await post('/'+timed+'/create',owner,{...create,invite:pin,plan:{...template.plan,kind:'block'}});
+const block=(await post('/'+timed+'/accept',guest,{...terms,invite:pin})).rule;
+assert.equal(block.kind,'block');assert.equal(block.until-block.since,45*60000);
+const connected=id(), pass=id();
+await post('/'+connected+'/create',owner,{...template,invite:pass,plan:{kind:'connect',days:1}});
+assert.equal((await post('/'+connected+'/accept',guest,{invite:pass,confirmPlan:true})).rule,null);
+await post('/'+connected+'/catalog',guest,{apps:terms.apps});
+const proposed=(await post('/'+connected+'/propose',owner,{kind:'block',days:1,minutes:15,note:'',ids:[terms.apps[0].id]})).rule;
+assert.equal(proposed.state,'pending');
+const fixed=(await post('/'+connected+'/decide',guest,{id:proposed.id,accept:true})).rule;
+assert.equal(fixed.until-fixed.since,15*60000);
+await call('create',owner,{invite,text:'Прогулка'});await call('create',owner,{invite,text:'Прогулка'});assert.equal((await call('preview',invite)).task,'Прогулка');await call('send',owner,{id:id(),text:'рано'},400);
+await call('accept',guest,{invite});await call('accept',guest,{invite});await call('read',id(),{},403);
+let m={id:id(),text:'Принято'};await call('send',guest,m);await call('send',guest,m);let log=(await call('send',owner,{id:id(),text:'Отлично'})).messages;assert.deepEqual(log.map(m=>m.owner),[false,true]);
+await call('catalog',guest,{apps:[{id:'qa.demo',name:'Demo',group:'Игры'}]});
+let rule=(await call('propose',owner,{kind:'apps',ids:['qa.demo'],minutes:20,days:1,note:''})).rule;
+await call('decide',owner,{id:rule.id,accept:true},409);await call('decide',guest,{id:rule.id,accept:false});
+rule=(await call('propose',owner,{kind:'apps',minutes:30,ids:['qa.demo'],days:1,note:''})).rule;await call('decide',guest,{id:rule.id,accept:true});
+const x={rule:rule.id,id:id(),end:String(Date.now()+60000)};
+await call('extraAsk',guest,{...x,end:'1'},409);await call('extraAsk',owner,x,403);await call('extraAsk',guest,x);await call('extraAsk',guest,x);
+await call('extraDecide',guest,{...x,choice:'approved'},403);
+await call('extraDecide',owner,{...x,choice:'approved'});await call('extraDecide',owner,{...x,choice:'approved'});
+await call('extraAck',guest,x);await call('extraAck',guest,x);
+await call('extraAsk',guest,{...x,id:id()},409);
+await stop();await start();let state=await call('read',guest);assert.equal(state.rule.state,'accepted');assert.deepEqual(state.messages,log);assert.equal(state.rule.extra.state,'applied');assert.equal(state.rule.minutes,30);await call('send',guest,null,400);
+const mediaRoom=id(),mediaInvite=id(),path='/'+mediaRoom+'/';
+const file={mime:'image/png',bytes:'aGVsbG8='};
+await post(path+'create',owner,{...template,invite:mediaInvite,plan:{kind:'device',days:1,minutes:60},file});
+await post(path+'media',mediaInvite,{id:mediaRoom},403);
+const joined=await post(path+'accept',guest,{invite:mediaInvite,confirmPlan:true});
+assert.equal(joined.rule.minutes,60);assert.equal(joined.messages[0].attachment.mime,file.mime);
+assert.deepEqual(await post(path+'media',guest,{id:mediaRoom}),file);
+const video={mime:'video/mp4',bytes:'aGVsbG8='}, mid=id();
+await post(path+'send',guest,{text:'Клип',file:video,id:mid});
+assert.deepEqual(await post(path+'media',owner,{id:mid}),video);
+assert.equal((await post(path+'send',guest,{text:'Клип',file:video,id:mid})).messages.length,2);
+await post(path+'send',owner,{id:id(),text:'bad',file:{mime:'text/html',bytes:file.bytes}},413);
+await post(path+'media',id(),{id:mid},403);
+console.log(count+' HTTP checks passed, SQLite restart verified');
+}finally{await stop()}

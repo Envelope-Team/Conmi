@@ -1,0 +1,21 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const code=fs.readFileSync(require('path').join(__dirname,'friendly.js'),'utf8');let saved={},events={},els={};
+const el=()=>({textContent:'',innerHTML:'',hidden:false,focus(){},querySelectorAll(){return []},showModal(){this.open=true},close(){this.open=false}});
+const document={documentElement:{},body:{dataset:{}},querySelector(s){return els[s]??=el()},addEventListener(n,f){const prev=events[n];events[n]=e=>{if(prev)prev(e);f(e)}}};
+const ctx=vm.createContext({crypto:require('crypto').webcrypto,document,localStorage:{getItem:k=>saved[k]||null,setItem:(k,v)=>saved[k]=v},setTimeout(){}});vm.runInContext(code,ctx);
+const get=s=>vm.runInContext(s,ctx),click=d=>events.click({target:{closest:()=>({dataset:d,hasAttribute(){return false}})}});
+for(const p of ['home','settings','limits','night','adult','blur','protect','apply']){click({go:p});assert(els.main.innerHTML.length>100,p);}
+click({preset:'15'});assert.equal(get('state.apps[0].limit'),15);
+click({mode:'adult:temporary'});assert.equal(get('state.adult.mode'),'temporary');
+click({go:'save'});assert(saved['conmi.friendly.13']);click({go:'lock'});assert(get('state.locked'));assert.equal(els['#emergency'].hidden,false);
+click({preset:'120'});assert.equal(get('state.apps[0].limit'),15,'locked edit rejected');
+click({go:'unlock'});assert(els.dialog.open);els['#yes'].onclick();assert.equal(get('state.locked'),false);
+const restored=JSON.parse(saved['conmi.friendly.13']);assert.equal(restored.apps[0].limit,15);
+vm.runInContext("state.lang='en';page='adult';render()",ctx);assert(els.main.innerHTML.includes('Block adult content'));
+const range={dataset:{slider:'0'},value:'480',style:{setProperty(){}},setAttribute(){}};
+events.input({target:range});assert.equal(get('state.apps[0].limit'),480);assert.equal(els['#time-0'].textContent,'8 h');
+range.value='15';events.input({target:range});assert.equal(get('state.apps[0].limit'),15);
+range.value='90';events.input({target:range});assert.equal(els['#time-0'].textContent,'1 h 30 min');
+click({go:'save'});assert.equal(JSON.parse(saved['conmi.friendly.13']).apps[0].limit,90);
+click({go:'lock'});range.value='480';events.input({target:range});assert.equal(get('state.apps[0].limit'),90);
+console.log('PASS: slider 15–480, live label, persisted duration, locked slider; 8 routes, presets, duration, save, lock, blocked edit, recovery, persistence, EN. Stub DOM only; visual and real clicks NOT TESTED.');

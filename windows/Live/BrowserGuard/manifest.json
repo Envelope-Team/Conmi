@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "Conmi Browser Guard",
+  "version": "1.6.0",
+  "description": "Voluntary browser schedules, domain blocking and media blur. Local settings; emergency stop always available.",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "storage",
+    "alarms",
+    "declarativeNetRequest"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Conmi вЂ” РЅР°СЃС‚СЂРѕР№РєРё Рё Р°РІР°СЂРёР№РЅС‹Р№ РІС‹С…РѕРґ"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://localhost/*",
+        "https://127.0.0.1/*"
+      ],
+      "js": [
+        "policy.js",
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": [
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "conmi-identity.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

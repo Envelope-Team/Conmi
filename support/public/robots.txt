@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# After choosing the production domain, uncomment and replace the address below.
+# Sitemap: https://example.invalid/sitemap.xml

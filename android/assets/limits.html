@@ -1,0 +1,50 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><title>Мои лимиты</title>
+<style>
+*{box-sizing:border-box}body{--bg:#e3f2fe;--card:#f7fbff;--soft:#e0eefb;--ink:#152f49;--accent:#1667af;--on:#fff;margin:0;background:var(--bg);color:var(--ink);font:1rem Roboto,system-ui,sans-serif}.plum{--bg:#f5eee9;--card:#fff9f5;--soft:#f0e4ed;--ink:#371d37;--accent:#783d74}.graphite{--bg:#23262a;--card:#33373d;--soft:#41474f;--ink:#fafafa;--accent:#94e4f1;--on:#152b33;color-scheme:dark}main{max-width:560px;margin:auto;padding:16px}header,.bar,.row{display:flex;align-items:center;gap:10px}.row{justify-content:space-between}.bar{flex-wrap:wrap}.bar>*{flex:1}section{background:var(--card);padding:16px;border-radius:20px;margin:12px 0}h1{font-size:1.55rem}h2{font-size:1.12rem;margin:0 0 12px}h3{font-size:1rem}p{line-height:1.45}button,input,select{font:inherit;color:inherit}button,select,input[type=search]{border:0;border-radius:12px;min-height:46px;padding:8px 14px;background:var(--soft)}button{cursor:pointer;font-weight:600}.primary{background:var(--accent);color:var(--on);width:100%}input[type=range],input[type=checkbox]{accent-color:var(--accent)}input[type=range],input[type=search]{width:100%}input[type=range]{min-height:40px}input[type=checkbox]{width:22px;height:22px}output{font-size:1.3rem;font-weight:650}label{display:flex;align-items:center;gap:8px;min-height:44px}.app{overflow-wrap:anywhere;border-top:1px solid var(--soft);padding:12px 0}.app img,label img{width:32px;height:32px;object-fit:contain}.app .row{justify-content:flex-start}.muted{font-size:.9rem}.pick{width:100%}[hidden]{display:none!important}
+.initial{display:inline-grid;place-items:center;width:32px;height:32px;background:var(--soft);border-radius:9px;color:var(--accent)}</style><main><header><button onclick="back()" aria-label="Назад">‹</button><h1 id="heading">Мои лимиты</h1></header>
+<div id="editor"><section><h2>Дневной лимит устройства</h2><label><input type="checkbox" id="dailyOn">Включён</label><div id="current" class="muted"></div><div id="dailySlider"></div></section>
+<section><h2>Лимиты приложений</h2><button class="pick" onclick="pick()">Выбрать приложения</button><div id="selected"></div><p id="group" class="muted"></p></section>
+<section><h2>Ночное расписание</h2><label><input type="checkbox" id="night">Включено</label><div class="bar"><label>С <select id="from"></select></label><label>До <select id="to"></select></label></div></section>
+<section><h2 id="state">Разрешения</h2><div id="access"></div></section><p id="message" role="status"></p><button class="primary" onclick="save()">Сохранить</button></div>
+<div id="picker" hidden><input id="query" type="search" placeholder="Поиск приложений" aria-label="Поиск приложений"><section id="list"></section><button class="primary" id="done" onclick="acceptPick()"></button></div></main>
+<script>
+const $=id=>document.getElementById(id), s=JSON.parse(Phone.load());document.body.className=s.theme;
+let apps=[],choices={},loaded=false,failed=false,saved=false;
+function node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}
+function button(text,fn){let b=node('button',text);b.onclick=fn;return b}
+function time(n){return [n>=60?Math.floor(n/60)+' ч':'',n%60?n%60+' мин':''].filter(Boolean).join(' ')}
+function snap(n){return Math.min(840,Math.max(15,Math.round(n/15)*15))}
+function slider(host,n,label,change){
+ const out=node('output'),r=node('input'),bar=node('div');bar.className='bar';r.type='range';r.min=15;r.max=840;r.step=15;r.setAttribute('aria-label',label);
+ function set(v){r.value=snap(v);out.textContent=time(+r.value);r.setAttribute('aria-valuetext',out.textContent);change(+r.value)}
+ r.oninput=()=>set(+r.value);bar.append(button('−15 мин',()=>set(+r.value-15)),button('+15 мин',()=>set(+r.value+15)));host.append(out,r,bar);set(n)
+}
+function photo(a){if(!a.icon){let initial=node('strong',a.name.slice(0,1));initial.className='initial';return initial}let i=node('img');i.alt='';i.src=a.icon;return i}
+function renderSelected(){
+ const box=$('selected');box.replaceChildren();
+ for(const id of Object.keys(s.apps)){
+  const a=apps.find(x=>x.id===id),item=node('div'),head=node('div');item.className='app';head.className='row';if(a)head.append(photo(a));head.append(node('strong',a?a.name:id));item.append(head);
+  let on=node('input'),label=node('label'),ctl=node('div');on.type='checkbox';on.checked=!!s.apps[id];label.append(on,node('span',on.checked?'Личный лимит':'Без лимита'));on.onchange=()=>{s.apps[id]=on.checked?30:0;renderSelected()};item.append(label,ctl);if(on.checked)slider(ctl,s.apps[id],a?a.name:id,n=>s.apps[id]=n);box.append(item)
+ }
+}
+function pick(){choices=Object.assign({},s.apps);$('query').value='';toggle(true);renderList()}
+function toggle(p){$('editor').hidden=p;$('picker').hidden=!p;$('heading').textContent=p?'Выбор приложений':'Мои лимиты';window.scrollTo(0,0)}
+function acceptPick(){s.apps=choices;toggle(false);renderSelected()}
+function back(){if(!$('picker').hidden)toggle(false);else Phone.close()}
+function count(){$('done').textContent='Готово · '+Object.keys(choices).length}
+function renderList(){let list=$('list');list.replaceChildren();count();if(!loaded){list.textContent=failed?'Не удалось прочитать список.':'Ищем приложения…';if(failed)list.append(button('Повторить',()=>Phone.scan()));return}
+ const found=apps.filter(a=>(a.name+' '+a.id).toLowerCase().includes($('query').value.trim().toLowerCase()));
+ if(!found.length)list.textContent='Приложений не найдено';
+ for(const group of [...new Set(found.map(a=>a.group))]){list.append(node('h2',group));for(const a of found.filter(a=>a.group===group)){let l=node('label'),c=node('input');c.type='checkbox';c.checked=a.id in choices;c.onchange=()=>{if(c.checked)choices[a.id]=30;else delete choices[a.id];count()};l.append(c,photo(a),node('span',a.name));list.append(l)}}
+}
+function catalog(data){loaded=true;apps=data.sort((a,b)=>a.name.localeCompare(b.name,'ru'));renderSelected();renderList()}
+function scanFailed(){failed=true;renderList()}
+function permissions(usage,service){let box=$('access');box.replaceChildren();$('state').textContent=usage&&service?(saved?'Лимит сохранён · действует':'Разрешения включены'):(saved?'Лимит сохранён · нужно разрешение':'Нужно разрешение');if(!usage)box.append(node('p','Статистика Android нужна для подсчёта времени.'),button('Открыть доступ к статистике',()=>Phone.allow(true)));if(!service)box.append(node('p','Служба лимитов возвращает на домашний экран при исчерпании времени. Её можно отключить в Android.'),button('Открыть службы Android',()=>Phone.allow(false)));window.accessState=[usage,service]}
+function save(){s.from=+$('from').value;s.to=+$('to').value;s.night=$('night').checked;s.dailyOn=$('dailyOn').checked;if(s.night&&s.from===s.to){$('message').textContent='Выберите разное время начала и окончания';return}
+saved=Phone.save(JSON.stringify(s));$('message').textContent=saved?'Настройки сохранены':'Не удалось сохранить';if(saved){$('current').textContent='';permissions(...(window.accessState||[false,false]))}}
+for(const k of ['from','to']){for(let h=0;h<24;h++)$(k).add(new Option(String(h).padStart(2,'0')+':00',h));$(k).value=s[k]}
+$('query').oninput=renderList;$('dailyOn').checked=s.dailyOn;$('night').checked=s.night;if(s.daily!==snap(s.daily))$('current').textContent='Сейчас '+time(s.daily)+'. После сохранения:';
+slider($('dailySlider'),s.daily,'Дневной лимит',v=>s.daily=v);
+if(s.group.kind==='apps'&&s.group.state==='accepted'&&s.group.until>Date.now())$('group').textContent='Совместный лимит: '+s.group.apps.map(x=>x.name).join(', ')+' — вместе '+time(s.group.minutes)+' в день.';
+renderSelected();Phone.scan()
+</script></html>

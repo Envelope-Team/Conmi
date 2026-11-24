@@ -1,0 +1,17 @@
+*.exe
+*.apk
+*.idsig
+*.sqlite*
+*.db*
+*.p12
+*.pfx
+*.pem
+*.jks
+*.key
+.env*
+node_modules/
+.wrangler/
+conmi-build-*/
+Conmi-Operator/
+*.credential.xml
+*password.txt
