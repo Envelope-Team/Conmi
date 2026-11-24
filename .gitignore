@@ -8,7 +8,14 @@
 *.pem
 *.jks
 *.key
+# Файлы с секретами: пароли БД, ключи, токены.
+# Шаблон ".env*" ловит только имена, которые НАЧИНАЮТСЯ с ".env". Файлы вида
+# data.env, prod.env и local.env он пропускал, поэтому gRPC/data.env с паролями
+# PostgreSQL попал в репозиторий. Теперь исключаются все *.env и .env*,
+# кроме примеров *.env.example, где лежат только пустые значения.
 .env*
+*.env
+!*.env.example
 node_modules/
 .wrangler/
 conmi-build-*/
