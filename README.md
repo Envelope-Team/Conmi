@@ -5,16 +5,3 @@
 - support — отдельный сайт поддержки, Cloudflare Worker, схема D1 и комплект расширения из архива поддержки. Инструкция в support/README.md.
 
 Следующий этап Windows — клиент api.pleta.org для приглашений и чатов. Затем добровольная передача каталога программ и применение поддерживаемых условий после подтверждения. Код Browser Guard служит отдельному формату импорта.
-
-## Первый push
-
-Распакуйте архив, откройте PowerShell рядом с этим README и создайте пустой Private репозиторий conmi на GitHub.
-
-    git init -b main
-    git add .
-    git status --short
-    git commit -m "Import Conmi Windows, Android, API and support"
-    git remote add origin https://github.com/YOUR-LOGIN/conmi.git
-    git push -u origin main
-
-Подставьте ваш логин. Рабочие ключи, пароли, базы и резервные копии хранятся отдельно от репозитория. Готовые установочные архивы можно прикреплять к GitHub Releases. Публикация исходников и обновление боевого сервера выполняются отдельно.
