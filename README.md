@@ -321,6 +321,8 @@ npx wrangler deploy
 
 ## Как мы работаем с репозиторием
 
+Правила коммитов, веток и pull request — в [`CONTRIBUTING.md`](CONTRIBUTING.md). Коротко: сообщения коммитов пишем по [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), например `fix(android): не снимать паузу при переводе часов`.
+
 ### Ветки
 
 - `main` — основная ветка с кодом Windows, Android, API и поддержки.
