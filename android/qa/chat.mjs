@@ -10,6 +10,9 @@ import {mkdtempSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const db=mkdtempSync(join(tmpdir(),'conmi-'))+'/qa.db',port=19873,base='http://127.0.0.1:'+port;
 let proc;
+// Настоящие заголовки форматов: сервер теперь проверяет «магические» байты.
+const pngBytes=Buffer.concat([Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]),Buffer.from('0000000dIHDR','latin1')]).toString('base64');
+const mp4Bytes=Buffer.concat([Buffer.from([0,0,0,0x18]),Buffer.from('ftypmp42isom','latin1')]).toString('base64');
 async function start(){proc=spawn(process.execPath,[fileURLToPath(new URL('../chat-server/server.mjs',import.meta.url))],{env:{...process.env,PORT:String(port),CHAT_DB:db}});for(let i=0;i<100;i++){try{await fetch(base);return}catch{await sleep(25)}}throw Error('startup')}
 async function stop(){let wait=once(proc,'exit');proc.kill();await wait}
 const owner=id(),guest=id(),invite=id(),room=id();let count=0;
@@ -92,17 +95,81 @@ await call('extraAck',guest,x);await call('extraAck',guest,x);
 await call('extraAsk',guest,{...x,id:id()},409);
 await stop();await start();let state=await call('read',guest);assert.equal(state.rule.state,'accepted');assert.deepEqual(state.messages,log);assert.equal(state.rule.extra.state,'applied');assert.equal(state.rule.minutes,30);await call('send',guest,null,400);
 const mediaRoom=id(),mediaInvite=id(),path='/'+mediaRoom+'/';
-const file={mime:'image/png',bytes:'aGVsbG8='};
+const file={mime:'image/png',bytes:pngBytes};
 await post(path+'create',owner,{...template,invite:mediaInvite,plan:{kind:'device',days:1,minutes:60},file});
 await post(path+'media',mediaInvite,{id:mediaRoom},403);
 const joined=await post(path+'accept',guest,{invite:mediaInvite,confirmPlan:true});
 assert.equal(joined.rule.minutes,60);assert.equal(joined.messages[0].attachment.mime,file.mime);
 assert.deepEqual(await post(path+'media',guest,{id:mediaRoom}),file);
-const video={mime:'video/mp4',bytes:'aGVsbG8='}, mid=id();
+const video={mime:'video/mp4',bytes:mp4Bytes}, mid=id();
 await post(path+'send',guest,{text:'Клип',file:video,id:mid});
 assert.deepEqual(await post(path+'media',owner,{id:mid}),video);
 assert.equal((await post(path+'send',guest,{text:'Клип',file:video,id:mid})).messages.length,2);
 await post(path+'send',owner,{id:id(),text:'bad',file:{mime:'text/html',bytes:file.bytes}},413);
 await post(path+'media',id(),{id:mid},403);
+// Содержимое должно соответствовать заявленному типу: «hello» под видом PNG отклоняется.
+await post(path+'send',owner,{id:id(),text:'fake',file:{mime:'image/png',bytes:'aGVsbG8='}},413);
+// PNG, объявленный как MP4, тоже отклоняется.
+await post(path+'send',owner,{id:id(),text:'fake',file:{mime:'video/mp4',bytes:pngBytes}},413);
+// author без plan теперь проверяется: объект и слишком длинная строка не принимаются.
+await post('/'+id()+'/create',owner,{text:'x',invite:id(),author:{a:1}},400);
+await post('/'+id()+'/create',owner,{text:'x',invite:id(),author:'я'.repeat(51)},400);
+await post('/'+id()+'/create',owner,{text:'без имени',invite:id()});
+// Заголовки безопасности.
+const h=await fetch(base+'/healthz');count++;
+assert.equal(h.headers.get('x-content-type-options'),'nosniff');
+assert.match(h.headers.get('content-security-policy'),/default-src 'none'/);
 console.log(count+' HTTP checks passed, SQLite restart verified');
 }finally{await stop()}
+
+// ---------------------------------------------------------------------------
+// Ограничения частоты, квоты вложений и уборка комнат. Отдельный экземпляр
+// сервера с малыми лимитами, чтобы проверить их за секунды.
+// ---------------------------------------------------------------------------
+const limitsDb=mkdtempSync(join(tmpdir(),'conmi-limits-'))+'/qa.db',limitsPort=19874,limitsBase='http://127.0.0.1:'+limitsPort;
+const limited=spawn(process.execPath,[fileURLToPath(new URL('../chat-server/server.mjs',import.meta.url))],{env:{...process.env,PORT:String(limitsPort),CHAT_DB:limitsDb,
+  LIMIT_CREATE_PER_HOUR:'3',LIMIT_RESOLVE_PER_10MIN:'2',ROOM_MEDIA_MIB:String(40/1048576),UPLOAD_MIB_PER_DAY:String(60/1048576),
+  ROOM_PENDING_DAYS:String(1/86400),CLEANUP_INTERVAL_MS:'300'}});
+try{
+  for(let i=0;i<100;i++){try{await fetch(limitsBase+'/healthz');break}catch{await sleep(25)}}
+  let checks=0;
+  const send=async(path,token,data,status,ip)=>{
+    const headers={Authorization:'Bearer '+token};if(ip)headers['X-Forwarded-For']=ip;
+    const r=await fetch(limitsBase+path,{method:'POST',headers,body:JSON.stringify(data)});
+    assert.equal(r.status,status,path+' '+JSON.stringify(data).slice(0,40));checks++;return r;
+  };
+  // resolve: 2 запроса за 10 минут с одного адреса, третий получает 429.
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},404,'203.0.113.1');
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},404,'203.0.113.1');
+  const limitedReply=await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},429,'203.0.113.1');
+  assert.ok(limitedReply.headers.get('retry-after'));
+  // Другой адрес считается отдельно. Используется последний элемент X-Forwarded-For
+  // (его добавляет Caddy): подставленный клиентом левый элемент не помогает.
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},404,'203.0.113.2');
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},429,'203.0.113.9, 203.0.113.1');
+  // IPv6 считается по сети /64: соседний адрес из той же сети делит лимит.
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},404,'2001:db8:1:2::1');
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},404,'2001:db8:1:2::ffff');
+  await send('/invites/resolve','',{code:'CN-AAAA-AAAA-AAAA'},429,'2001:db8:1:2:aaaa::1');
+  // Вложения в одной комнате ограничены (здесь 40 байт): второй файл не помещается.
+  const ownerT=id(),roomA=id(),inviteA=id(),guestT=id();
+  const png={mime:'image/png',bytes:pngBytes};   // 20 байт
+  await send('/'+roomA+'/create',ownerT,{text:'квоты',invite:inviteA,author:'Аня',file:png},200,'198.51.100.1');
+  await send('/'+roomA+'/accept',guestT,{invite:inviteA},200,'198.51.100.1');
+  await send('/'+roomA+'/send',guestT,{text:'1',id:id(),file:png},200,'198.51.100.1');
+  await send('/'+roomA+'/send',guestT,{text:'2',id:id(),file:png},413,'198.51.100.1');
+  // Суточная квота адреса (здесь 60 байт): после 40 загруженных байт ещё 20 проходят, дальше 429.
+  await send('/'+id()+'/create',ownerT,{text:'q',invite:id(),author:'Аня',file:png},200,'198.51.100.1');
+  await send('/'+id()+'/create',ownerT,{text:'q',invite:id(),author:'Аня',file:png},429,'198.51.100.1');
+  // create: 3 в час с адреса (три уже потрачены выше), четвёртый получает 429.
+  await send('/'+id()+'/create',ownerT,{text:'q',invite:id(),author:'Аня'},429,'198.51.100.1');
+  // Уборка: непринятое приглашение старше срока (здесь 1 секунда) удаляется вместе с кодом.
+  const stale=id(),staleInvite=id();
+  const created=await (await send('/'+stale+'/create',ownerT,{text:'старое',invite:staleInvite,author:'Аня'},200,'198.51.100.7')).json();
+  await sleep(1600);
+  await send('/invites/resolve','',{code:created.code},404,'198.51.100.8');
+  await send('/'+stale+'/read',ownerT,{},404,'198.51.100.8');
+  // Принятая комната с недавней активностью остаётся.
+  await send('/'+roomA+'/read',guestT,{},200,'198.51.100.8');
+  console.log(checks+' limit, quota and cleanup checks passed');
+}finally{let wait=once(limited,'exit');limited.kill();await wait}
