@@ -39,12 +39,15 @@ public class AppPrefs {
     public static boolean isLocked(Context c) { return p(c).getBoolean("locked", false); }
     public static void setLocked(Context c, boolean v) { p(c).edit().putBoolean("locked", v).apply(); }
 
-    public static String getPin(Context c) { return p(c).getString("pin", ""); }
-    public static void setPin(Context c, String v) { p(c).edit().putString("pin", v).apply(); }
+    // PIN больше не хранится здесь открытым текстом: хеш, проверка и
+    // ограничение попыток находятся в PinGuard. Старый ключ "pin" PinGuard.migrate()
+    // один раз переводит в хеш и удаляет.
 
     public static boolean isNightNow(Context c) {
         if (!isNightOn(c)) return false;
-        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        // Час берём из доверенного времени (TrustedClock), а не из системных часов.
+        // Иначе ночное расписание обходится переводом часов на дневное время.
+        int h = TrustedClock.calendar(c).get(Calendar.HOUR_OF_DAY);
         int from = getNightFrom(c), to = getNightTo(c);
         return from < to ? (h >= from && h < to) : (h >= from || h < to);
     }

@@ -6,12 +6,9 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
-import android.widget.EditText;
 import android.webkit.*;
 import android.content.SharedPreferences;
 import org.json.*;
-import android.widget.Toast;
 
 import android.app.AlertDialog;
 import android.app.Activity;
@@ -49,11 +46,17 @@ public class MainActivity extends Appearance {
         });
         home.addJavascriptInterface(new Actions(), "Phone");
         home.loadUrl("file:///android_asset/home.html");
+        // Однократно переводим PIN из открытого текста в хеш (см. PinGuard.migrate).
+        // PBKDF2 занимает доли секунды, поэтому работаем в фоне, а не в onCreate напрямую.
+        new Thread(() -> PinGuard.migrate(getApplicationContext())).start();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        // Сверяем доверенные часы с сервером, если давно этого не делали.
+        // Частоту ограничивает TrustedClock, лишних запросов не будет.
+        TrustedClock.syncAsync(this);
 
         refresh();
         updateTimer();
@@ -69,7 +72,7 @@ public class MainActivity extends Appearance {
 
     private void updateTimer(){
         if(!ready||reading)return;
-        if(nextRefresh>0 && System.currentTimeMillis()>=nextRefresh)refresh();
+        if(nextRefresh>0 && TrustedClock.now(this)>=nextRefresh)refresh();
         reading=true;
         meter.execute(()->{
             UsageClock clock=Budget.read(this,0);int limit=AppPrefs.getLimitMin(this);
@@ -104,7 +107,7 @@ public class MainActivity extends Appearance {
                 rows.put(new JSONArray().put(name).put(m+" мин в день"));}
             JSONObject rule = new JSONObject(getSharedPreferences("budget",0).getString("rule","{}"));
             nextRefresh = 0;
-            if ("accepted".equals(rule.optString("state")) && rule.optLong("until") > System.currentTimeMillis()) {
+            if ("accepted".equals(rule.optString("state")) && rule.optLong("until") > TrustedClock.now(this)) {
                 nextRefresh = rule.optLong("until");
                 String kind = rule.optString("kind");
                 String name = "device".equals(kind)?"Лимит телефона":"block".equals(kind)?"Блокировка приложений":"apps".equals(kind) ? "Приложения" : "internet".equals(kind) ? "Пауза в интернете" : "night".equals(kind) ? "Время сна" : "Задание";
@@ -152,24 +155,9 @@ public class MainActivity extends Appearance {
     }
 
     private void openSettings(Class<?> target) {
-        if (!AppPrefs.isLocked(this)) {
-            startActivity(new Intent(this,target));
-            return;
-        }
-        EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this)
-                .setTitle("Введите PIN")
-                .setView(input)
-                .setPositiveButton("OK", (d, w) -> {
-                    if (AppPrefs.getPin(this).equals(input.getText().toString())) {
-                        startActivity(new Intent(this,target));
-                    } else {
-                        Toast.makeText(this, "Неверный PIN", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
+        // Проверка PIN, ограничение попыток и хеширование вынесены в PinGuard.
+        // Если настройки не закрыты PIN, экран откроется сразу.
+        PinGuard.ask(this, "Введите PIN", () -> startActivity(new Intent(this, target)));
     }
 }
 

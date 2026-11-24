@@ -19,7 +19,9 @@ public class LimitActivity extends Appearance {
     }
     static boolean locked(Context c){
         try{JSONObject rule=new JSONObject(c.getSharedPreferences("budget",0).getString("rule","{}"));
-            return "accepted".equals(rule.optString("state"))&&rule.optLong("until")>System.currentTimeMillis();
+            // Срок задания сверяем с доверенным временем: если перевести системные часы
+            // вперёд, редактор лимитов раньше срока не откроется.
+            return "accepted".equals(rule.optString("state"))&&rule.optLong("until")>TrustedClock.now(c);
         }catch(JSONException e){return false;}
     }
     protected void onCreate(Bundle state){

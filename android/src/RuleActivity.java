@@ -34,9 +34,14 @@ public class RuleActivity extends Appearance {
         web.loadUrl("file:///android_asset/tasks.html");
     }
     private void startPause(){Intent service=new Intent(this,PauseNetwork.class);if(android.os.Build.VERSION.SDK_INT>=26)startForegroundService(service);else startService(service);}
-    protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==7 && result==RESULT_OK)startPause();}
+    protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=7)return;if(result==RESULT_OK)startPause();else PauseNetwork.setWanted(this,false);/* пользователь отказал в разрешении VPN, значит после перезагрузки восстанавливать нечего */}
     public class Bridge {
-        @JavascriptInterface public void pause(boolean enable){runOnUiThread(()->{if(!enable){stopService(new Intent(RuleActivity.this,PauseNetwork.class));return;}Intent ask=android.net.VpnService.prepare(RuleActivity.this);if(ask==null)startPause();else startActivityForResult(ask,7);});}
+        // Запоминаем выбор пользователя: BootReceiver восстановит паузу после
+        // перезагрузки, только если она была включена и не выключалась вручную.
+        @JavascriptInterface public void pause(boolean enable){runOnUiThread(()->{PauseNetwork.setWanted(RuleActivity.this,enable);if(!enable){stopService(new Intent(RuleActivity.this,PauseNetwork.class));return;}Intent ask=android.net.VpnService.prepare(RuleActivity.this);if(ask==null)startPause();else startActivityForResult(ask,7);});}
+        // Доверенное время для страницы tasks.html. Иначе JS по Date.now() считал бы
+        // задание завершённым после перевода часов и прятал кнопку включения паузы.
+        @JavascriptInterface public long now(){return TrustedClock.now(RuleActivity.this);}
         @JavascriptInterface public String theme(){return Appearance.current(RuleActivity.this);}
         @JavascriptInterface public boolean owner(){return isOwner;}
         @JavascriptInterface public String catalog() throws JSONException {
@@ -55,6 +60,8 @@ public class RuleActivity extends Appearance {
                     c.setRequestProperty("Authorization","Bearer "+pair.getString("token",""));c.setRequestProperty("Content-Type","application/json");
                     try(OutputStream out=c.getOutputStream()){out.write(raw.getBytes("UTF-8"));}
                     code=c.getResponseCode();
+                    // Заголовок Date ответа сервера служит опорой для доверенных часов.
+                    TrustedClock.sync(RuleActivity.this,c.getDate());
                     if(code==200)try(BufferedReader br=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
                         StringBuilder buf=new StringBuilder();String line;while((line=br.readLine())!=null)buf.append(line);
                         JSONObject data=new JSONObject(buf.toString());

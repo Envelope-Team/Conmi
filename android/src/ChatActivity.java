@@ -204,6 +204,7 @@ public class ChatActivity extends Appearance {
             conn.setConnectTimeout(3500);conn.setReadTimeout(3500);conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Authorization","Bearer "+token);
             try(OutputStream o=conn.getOutputStream()){o.write(new byte[]{123,125});}
+            if(conn.getResponseCode()==200)TrustedClock.sync(this,conn.getDate());
             try(BufferedReader reader=new BufferedReader(new InputStreamReader(conn.getInputStream(),"UTF-8"))){
                 JSONObject data=new JSONObject(reader.readLine());
                 runOnUiThread(()->{
@@ -384,7 +385,8 @@ public class ChatActivity extends Appearance {
         if(busy){status.setText("Обновляем чат. Повторите через секунду.");return;}
         if(latestRule==null)return;
         String rule=latestRule.optString("id");
-        java.util.Calendar midnight=java.util.Calendar.getInstance();midnight.add(java.util.Calendar.DATE,1);
+        // Полночь по доверенному времени: срок «+15 минут» не зависит от системных часов.
+        java.util.Calendar midnight=TrustedClock.calendar(this);midnight.add(java.util.Calendar.DATE,1);
         midnight.set(java.util.Calendar.HOUR_OF_DAY,0);midnight.set(java.util.Calendar.MINUTE,0);midnight.set(java.util.Calendar.SECOND,0);midnight.set(java.util.Calendar.MILLISECOND,0);
         String key=rule+":"+midnight.getTimeInMillis();
         String request=UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
@@ -394,15 +396,15 @@ public class ChatActivity extends Appearance {
     }
     private void extraControls(JSONObject rule){
         latestRule=rule;
-        boolean active=rule!=null && rule.optString("kind").equals("apps") && rule.optString("state").equals("accepted") && rule.optLong("until")>System.currentTimeMillis();
+        boolean active=rule!=null && rule.optString("kind").equals("apps") && rule.optString("state").equals("accepted") && rule.optLong("until")>TrustedClock.now(this);
         JSONObject x=active?rule.optJSONObject("extra"):null;
-        String state=x!=null && x.optLong("end")>System.currentTimeMillis()?x.optString("state"):"";
+        String state=x!=null && x.optLong("end")>TrustedClock.now(this)?x.optString("state"):"";
         boolean guest=invite.isEmpty(),pending=state.equals("pending");
         ask.setVisibility(active && guest && state.isEmpty()?0:8);
         yes.setVisibility(!guest && pending?0:8);no.setVisibility(yes.getVisibility());
         StringBuilder names=new StringBuilder();JSONArray apps=active?rule.optJSONArray("apps"):null;
         if(apps!=null)for(int i=0;i<apps.length();i++){if(i>0)names.append(", ");names.append(apps.optJSONObject(i).optString("name"));}
-        extraStatus.setText(active?"Группа: "+names+" · "+Budget.minutes(rule)+" мин сегодня"+
+        extraStatus.setText(active?"Группа: "+names+" · "+Budget.minutes(this,rule)+" мин сегодня"+
             (pending?" · Запрошено +15 мин":state.equals("approved")?" · Одобрено, ждём телефон":state.equals("applied")?" · Телефон сохранил +15 мин":state.equals("declined")?" · Запрос отклонён":""):"");
     }
     private LinearLayout thread,composer,invitePanel,bubbles;
@@ -483,15 +485,18 @@ public class ChatActivity extends Appearance {
         send.setText("↑");send.setContentDescription("Отправить сообщение");send.setLayoutParams(new LinearLayout.LayoutParams(dp(52),dp(48)));
         section=menu;
         button("К списку собеседников",()->home());
+        // Добровольный выход оставлен, но если настройки закрыты PIN, без PIN им
+        // не воспользоваться. Раньше так снимали совместное правило в обход PIN-защиты.
         button("Завершить на этом телефоне",()->new AlertDialog.Builder(this).setMessage("Убрать эту переписку и связанное с ней ограничение с телефона?")
-            .setNegativeButton("Отмена",null).setPositiveButton("Завершить",(d,w)->{
+            .setNegativeButton("Отмена",null).setPositiveButton("Завершить",(d,w)->PinGuard.ask(this,"PIN для завершения",()->{
                 if(room.equals(pref("guestRoom"))){
                     getSharedPreferences("budget",0).edit().remove("rule").apply();
+                    PauseNetwork.setWanted(this,false);
                     stopService(new Intent(this,PauseNetwork.class));prefs.edit().remove("guestRoom").apply();
                 }
                 contacts.edit().remove("invite."+room).remove("name."+room).remove("note."+room).remove("accepted."+room).remove("code."+room).apply();
                 prefs.edit().remove("room").remove("invite").remove("draftText"+room).remove("draftId"+room).apply();home();
-            }).show());
+            })).show());
         section=page;options=button("Настройки чата",()->{settingsOpen=!settingsOpen;mode(contacts.getBoolean("accepted."+room,invite.isEmpty()),contacts.getBoolean("closed."+room,false));});
         options.setBackgroundColor(0);options.setTextColor(tone("#165DA8","#783D74","#A1EDF5"));
         mode(contacts.getBoolean("accepted."+room,invite.isEmpty()),contacts.getBoolean("closed."+room,false));
@@ -510,7 +515,7 @@ public class ChatActivity extends Appearance {
         }
         JSONObject current=r.optJSONObject("rule");
         boolean restricted=invite.isEmpty() && current!=null && "accepted".equals(current.optString("state"))
-            && current.optLong("until")>System.currentTimeMillis() && java.util.Arrays.asList("apps","block","device").contains(current.optString("kind"));
+            && current.optLong("until")>TrustedClock.now(this) && java.util.Arrays.asList("apps","block","device").contains(current.optString("kind"));
         page.findViewWithTag("usageGrant").setVisibility(restricted&&!"block".equals(current.optString("kind"))&&!Budget.allowed(this)?0:8);
         page.findViewWithTag("serviceGrant").setVisibility(restricted&&!LimitActivity.service(this)?0:8);
         extraControls(current);
@@ -518,7 +523,7 @@ public class ChatActivity extends Appearance {
             JSONObject active=r.optJSONObject("rule");
             boolean stored=getSharedPreferences("budget",0).edit().putString("rule",active==null?"{}":active.toString()).commit();
             JSONObject x=active==null?null:active.optJSONObject("extra");
-            if(stored && x!=null && "approved".equals(x.optString("state")) && x.optLong("end")>System.currentTimeMillis())extra("extraAck","");
+            if(stored && x!=null && "approved".equals(x.optString("state")) && x.optLong("end")>TrustedClock.now(this))extra("extraAck","");
         }
         details.setText(r.optString("task"));
         status.setText(closed?"Приглашение отклонено":"");
@@ -559,6 +564,8 @@ public class ChatActivity extends Appearance {
                 c.setRequestProperty("Content-Type","application/json");
                 try(OutputStream o=c.getOutputStream()){o.write(data.toString().getBytes("UTF-8"));}
                 http=c.getResponseCode();
+                // Каждый ответ сервера уточняет доверенные часы (заголовок Date, HTTPS).
+                TrustedClock.sync(this,c.getDate());
                 try(BufferedReader b=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
                     StringBuilder s=new StringBuilder();String line;while((line=b.readLine())!=null)s.append(line);result=new JSONObject(s.toString());
                 }

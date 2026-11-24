@@ -21,11 +21,21 @@ final class Budget {
     private static long previousWall,previousElapsed;
     static synchronized UsageClock read(Context c,long since){
         if(!allowed(c)){prefixes.clear();return null;}
-        Calendar day=Calendar.getInstance();day.set(Calendar.HOUR_OF_DAY,0);day.set(Calendar.MINUTE,0);day.set(Calendar.SECOND,0);day.set(Calendar.MILLISECOND,0);
+        // Границу суток считаем по доверенному времени. Раньше она бралась из системных
+        // часов: перевод часов на следующий день обнулял дневной лимит.
+        Calendar day=TrustedClock.calendar(c);day.set(Calendar.HOUR_OF_DAY,0);day.set(Calendar.MINUTE,0);day.set(Calendar.SECOND,0);day.set(Calendar.MILLISECOND,0);
         long now=System.currentTimeMillis(),elapsed=android.os.SystemClock.elapsedRealtime();
         if(Math.abs((now-previousWall)-(elapsed-previousElapsed))>2000 || now<previousWall)prefixes.clear();
         previousWall=now;previousElapsed=elapsed;
-        long start=Math.max(day.getTimeInMillis(),since),cut=Math.max(start,now-30000);
+        // События UsageStatsManager помечены СИСТЕМНЫМ временем, поэтому начало интервала
+        // переводим из доверенной шкалы в системную. skew = системное − доверенное;
+        // расхождения меньше 2 минут TrustedClock считает нулём, и обычный путь не меняется.
+        // При подмене часов события до перевода записаны в старой шкале, а после — в новой.
+        // Берём более раннюю из двух границ, чтобы попали обе части дня. Это может
+        // засчитать лишнее время (в том числе скачок часов внутри открытого приложения),
+        // но не позволит обнулить учёт: при сомнении ограничение сохраняется.
+        long trustedStart=Math.max(day.getTimeInMillis(),since),skew=TrustedClock.skew(c);
+        long start=Math.min(trustedStart,trustedStart+skew),cut=Math.max(start,now-30000);
         UsageClock prefix=prefixes.get(start);
         long begin=prefix==null?start-86400000L:prefix.last;
         UsageEvents events=((UsageStatsManager)c.getSystemService(Context.USAGE_STATS_SERVICE)).queryEvents(begin,now);
@@ -44,9 +54,10 @@ final class Budget {
         if(live==null)live=new UsageClock(prefix);
         live.advance(now);return live;
     }
-    static int minutes(JSONObject rule){
+    static int minutes(Context c,JSONObject rule){
         JSONObject extra=rule.optJSONObject("extra");
-        boolean active=extra!=null && extra.optLong("end")>System.currentTimeMillis() &&
+        // Срок дополнительных 15 минут тоже по доверенному времени.
+        boolean active=extra!=null && extra.optLong("end")>TrustedClock.now(c) &&
             ("approved".equals(extra.optString("state"))||"applied".equals(extra.optString("state")));
         return rule.optInt("minutes")+(active?15:0);
     }

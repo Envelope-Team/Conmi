@@ -23,12 +23,20 @@ public class ProtectionActivity extends Appearance {
 
         findViewById(R.id.btnSave).setOnClickListener(v -> {
             String pin = etPin.getText().toString();
-            if (!pin.isEmpty() && pin.length() < 4) {
-                Toast.makeText(this, "Введите минимум четыре цифры", Toast.LENGTH_SHORT).show();
+            // Пустое поле означает «оставить прежний PIN», как и раньше.
+            if (pin.isEmpty()) { finish(); return; }
+            // Раньше длина не ограничивалась сверху и не проверялось, что введены цифры
+            // (клавиатуру можно переключить). Теперь только цифры, от 4 до 12 знаков.
+            if (!PinGuard.valid(pin)) {
+                Toast.makeText(this, "PIN: от " + PinGuard.MIN_LENGTH + " до " + PinGuard.MAX_LENGTH + " цифр", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (!pin.isEmpty()) AppPrefs.setPin(this, pin);
-            finish();
+            // Сохраняем только хеш. PBKDF2 считается в фоне, кнопку блокируем от повторных нажатий.
+            v.setEnabled(false);
+            PinGuard.setAsync(this, pin, () -> {
+                Toast.makeText(this, "PIN сохранён", Toast.LENGTH_SHORT).show();
+                finish();
+            });
         });
         findViewById(R.id.btnBack).setOnClickListener(v -> finish());
     }

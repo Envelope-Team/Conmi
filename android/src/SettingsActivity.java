@@ -31,7 +31,7 @@ public class SettingsActivity extends Appearance {
                 startActivity(new Intent(this, ProtectionActivity.class)));
 
         findViewById(R.id.btnLock).setOnClickListener(v -> {
-            if (AppPrefs.getPin(this).isEmpty()) { Toast.makeText(this, "Сначала задайте PIN", Toast.LENGTH_SHORT).show(); return; } AppPrefs.setLocked(this, true);
+            if (!PinGuard.isSet(this)) { Toast.makeText(this, "Сначала задайте PIN", Toast.LENGTH_SHORT).show(); return; } AppPrefs.setLocked(this, true);
             Toast.makeText(this, "Настройки закрыты по PIN", Toast.LENGTH_SHORT).show();
             finish();
         });

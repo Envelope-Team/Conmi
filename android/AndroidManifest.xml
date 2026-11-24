@@ -2,7 +2,9 @@
 <manifest package="com.example.kletb" android:versionCode="13" android:versionName="0.8-test" xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent><intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent><intent><action android:name="android.intent.action.DIAL"/><data android:scheme="tel"/></intent></queries><uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"/><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="32"/><application
+    <uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <!-- Нужно BootReceiver: восстановить VPN-паузу интернета после перезагрузки. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent><intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.HOME"/></intent><intent><action android:name="android.intent.action.DIAL"/><data android:scheme="tel"/></intent></queries><uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"/><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="32"/><application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -32,7 +34,17 @@
         <activity android:name=".ProtectionActivity" />
 
 
-    <activity android:name=".ChatActivity" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="conmi" android:host="invite"/></intent-filter></activity><activity android:name=".RuleActivity" android:exported="false"/><service android:name=".LimitNotice" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="Лимиты Conmi"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/limit_notice"/></service><service android:name=".PauseNetwork" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE"><intent-filter><action android:name="android.net.VpnService"/></intent-filter></service></application>
+    <activity android:name=".ChatActivity" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="conmi" android:host="invite"/></intent-filter></activity><activity android:name=".RuleActivity" android:exported="false"/><service android:name=".LimitNotice" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="Лимиты Conmi"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/limit_notice"/></service><service android:name=".PauseNetwork" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE"><intent-filter><action android:name="android.net.VpnService"/></intent-filter></service>
+        <!-- Восстановление ограничений после перезагрузки и обновления приложения.
+             BOOT_COMPLETED и MY_PACKAGE_REPLACED отправляет только система (protected
+             broadcasts), поэтому exported="true" здесь безопасен: другие приложения
+             не смогут вызвать приёмник этими действиями. -->
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver></application>
 
 
 

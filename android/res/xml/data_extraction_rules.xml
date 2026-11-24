@@ -1,19 +1,33 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Правила резервного копирования и переноса для Android 12+ (API 31+).
+
+  Зачем: android:allowBackup="false" в манифесте на Android 12+ отключает только
+  облачный бэкап. Перенос данных на новый телефон (device-transfer) для приложений
+  с targetSdk >= 31 этим флагом НЕ отключается. Раньше здесь был пустой шаблон,
+  то есть разрешено всё. На новое устройство уезжали:
+    - taskChat: bearer-токен участника, по которому сервер узнаёт его во всех чатах;
+    - budget: действующие совместные правила;
+    - parental: хеш PIN и счётчик неверных попыток;
+    - trustedClock: якорь доверенных часов (на другом устройстве он бессмыслен).
+
+  Исключаем все домены и в облачной копии, и при переносе. Секрет остаётся на одном
+  устройстве, а на новом телефоне Conmi запускается с чистого листа: участник
+  получает новый токен и заново принимает приглашения.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="root" path="."/>
+        <exclude domain="file" path="."/>
+        <exclude domain="database" path="."/>
+        <exclude domain="sharedpref" path="."/>
+        <exclude domain="external" path="."/>
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="root" path="."/>
+        <exclude domain="file" path="."/>
+        <exclude domain="database" path="."/>
+        <exclude domain="sharedpref" path="."/>
+        <exclude domain="external" path="."/>
     </device-transfer>
-    -->
 </data-extraction-rules>
