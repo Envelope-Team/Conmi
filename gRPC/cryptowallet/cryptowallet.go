@@ -2,7 +2,6 @@ package cryptowallet
 
 import (
 	"fmt"
-    "os"
 
 	"crypto/sha256"
     "github.com/mr-tron/base58"
@@ -13,23 +12,62 @@ import (
 	ethcrypto "github.com/ethereum/go-ethereum/crypto"
 )
 
-func publicChildKey(xpub string,index uint32)(*hdkeychain.ExtendedKey, error){
-	publicKey,err:=hdkeychain.NewKeyFromString(xpub)
-	if err !=nil{
-		fmt.Println(err)
-		return nil,err
+// Wallet выдаёт адреса для оплаты из расширенного ПУБЛИЧНОГО ключа (xpub).
+//
+// Что было не так:
+//   - GetAddr() каждый раз брал индекс 1, и ВСЕ заказы получали один и тот же
+//     биткоин-адрес. Платежи нельзя было отнести к конкретному заказу, а
+//     монитор платежей, который смотрит всю историю адреса, засчитал бы
+//     старый чужой платёж в оплату любого нового заказа. Это бесплатная разблокировка;
+//   - xpub разбирался заново при каждом вызове, ошибки печатались в stdout,
+//     а вызывающий получал пустую строку вместо адреса и показывал её клиенту;
+//   - не проверялось, что в конфигурации лежит именно публичный ключ основной
+//     сети. Если по ошибке положить xprv (приватный ключ), сервер держал бы в
+//     памяти и в env-файле ключ, которым можно потратить все средства.
+//
+// Теперь ключ разбирается и проверяется один раз при старте, а адрес
+// выводится по уникальному индексу, который выдаёт база данных (см. database).
+type Wallet struct {
+	external *hdkeychain.ExtendedKey // ветка m/0 внешних (приёмных) адресов
+}
+
+// NewBTCWallet проверяет xpub и готовит ветку внешних адресов.
+func NewBTCWallet(xpub string) (*Wallet, error) {
+	if xpub == "" {
+		return nil, fmt.Errorf("xpub не задан")
 	}
-    external,err:=publicKey.Derive(0)
-	if err != nil{
-		fmt.Println(err)
-		return nil,err
+	account, err := hdkeychain.NewKeyFromString(xpub)
+	if err != nil {
+		return nil, fmt.Errorf("xpub не разобран: %w", err)
 	}
-	child,err:=external.Derive(index)
-	if err !=nil{
-		fmt.Println(err)
-		return nil,err
+	// Серверу для приёма платежей нужен только публичный ключ. Приватный
+	// ключ отклоняем: его утечка с сервера означала бы потерю всех средств.
+	if account.IsPrivate() {
+		return nil, fmt.Errorf("указан приватный ключ (xprv): серверу нужен только xpub")
 	}
-	return child,nil
+	// Ключ тестовой сети дал бы адреса tb1…, на которые нельзя заплатить в mainnet.
+	if !account.IsForNet(&chaincfg.MainNetParams) {
+		return nil, fmt.Errorf("xpub не относится к основной сети Bitcoin")
+	}
+	external, err := account.Derive(0)
+	if err != nil {
+		return nil, fmt.Errorf("вывод ветки m/0: %w", err)
+	}
+	return &Wallet{external: external}, nil
+}
+
+// BTCAddress возвращает P2WPKH-адрес (bc1…) с индексом index в ветке m/0.
+// Каждому заказу нужен свой индекс, иначе платежи разных заказов смешаются.
+func (w *Wallet) BTCAddress(index uint32) (string, error) {
+	// Из xpub выводятся только «обычные» (не hardened) индексы: 0 … 2^31-1.
+	if index >= hdkeychain.HardenedKeyStart {
+		return "", fmt.Errorf("индекс адреса %d вне допустимого диапазона", index)
+	}
+	child, err := w.external.Derive(index)
+	if err != nil {
+		return "", err
+	}
+	return generateBTCAddress(child)
 }
 
 func generateBTCAddress(
@@ -107,21 +145,4 @@ func generateTRONAddress(
     )
 
     return base58.Encode(addressBytes), nil
-}
-//Получение адреса для оплаты
-func GetAddr()string{
-    xpub:=os.Getenv("xpubBit")
-    index:=1
-    uindex:=uint32(index)
-    key,err:=publicChildKey(xpub,uindex)
-    if err != nil{
-        fmt.Println(err)
-        return ""
-    }
-    finalkey,err:=generateBTCAddress(key)
-    if err!=nil{
-        fmt.Println(err)
-        return ""
-    }
-    return finalkey
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,9 +25,12 @@ type Order struct {
 	Asset                string
 	Address              string
 	ExpectedAmountAtomic string
-	Status               string
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// Индекс, по которому из xpub выведен адрес заказа. Уникален для каждого
+	// заказа, поэтому адреса никогда не повторяются.
+	DerivationIndex int64
+	Status          string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // Payment — обнаруженная блокчейн-транзакция
@@ -283,13 +285,61 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 	}
 
+	// Уникальные адреса оплаты.
+	// Раньше все заказы получали адрес с индексом 1. Платёж нельзя было
+	// привязать к заказу, и любой старый перевод на этот адрес «оплачивал»
+	// новые заказы. Теперь индекс берётся из последовательности PostgreSQL:
+	// nextval() атомарен и никогда не выдаёт одно значение дважды, даже при
+	// параллельных запросах и откате транзакции. Уникальные ограничения на
+	// индекс и на адрес — вторая линия защиты.
+	// Последовательность начинается с 2, потому что индекс 1 уже использовался
+	// старым кодом, и этот адрес мог быть выдан клиентам.
+	addressSQL := []string{
+		`CREATE SEQUENCE IF NOT EXISTS address_index_seq START WITH 2 MAXVALUE 2147483647`,
+		`ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS derivation_index BIGINT`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_orders_derivation ON payment_orders(network, derivation_index)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_orders_address ON payment_orders(network, address)`,
+	}
+	for _, query := range addressSQL {
+		if _, err := s.pool.Exec(ctx, query); err != nil {
+			return fmt.Errorf("address uniqueness: %w", err)
+		}
+	}
+
 	return nil
 }
 
-// Добавление нового заказа.
-func (s *Store) CreateOrder(
+// CreateOrderWithAddress выдаёт заказу новый индекс адреса, выводит по нему
+// адрес функцией derive и сохраняет заказ. Возвращает сохранённый заказ.
+// Если вывод адреса или запись не удались, индекс просто пропускается
+// (последовательность не откатывается), и адрес не будет выдан никому.
+func (s *Store) CreateOrderWithAddress(
 	ctx context.Context,
 	o Order,
+	derive func(index uint32) (string, error),
+) (Order, error) {
+	var index int64
+	if err := s.pool.QueryRow(ctx, `SELECT nextval('address_index_seq')`).Scan(&index); err != nil {
+		return Order{}, fmt.Errorf("allocate address index: %w", err)
+	}
+	address, err := derive(uint32(index))
+	if err != nil {
+		return Order{}, fmt.Errorf("derive address: %w", err)
+	}
+	o.Address = address
+	o.DerivationIndex = index
+	if err := s.CreateOrder(ctx, &o); err != nil {
+		return Order{}, err
+	}
+	return o, nil
+}
+
+// Добавление нового заказа.
+// Указатель нужен, чтобы вызывающий получил created_at/updated_at из RETURNING.
+// Раньше заказ передавался по значению, и Scan писал даты в копию.
+func (s *Store) CreateOrder(
+	ctx context.Context,
+	o *Order,
 ) error {
 
 	if o.OrderID == "" ||
@@ -312,11 +362,18 @@ func (s *Store) CreateOrder(
 		network,
 		asset,
 		address,
-		expected_amount_atomic
+		expected_amount_atomic,
+		derivation_index
 	)
-	VALUES ($1, $2, $3, $4, $5, $6)
+	VALUES ($1, $2, $3, $4, $5, $6, $7)
 	RETURNING created_at, updated_at
 	`
+
+	// Заказы без индекса (DerivationIndex == 0) сохраняются с NULL.
+	var derivation *int64
+	if o.DerivationIndex > 0 {
+		derivation = &o.DerivationIndex
+	}
 
 	return s.pool.QueryRow(
 		ctx,
@@ -327,6 +384,7 @@ func (s *Store) CreateOrder(
 		o.Asset,
 		o.Address,
 		amount,
+		derivation,
 	).Scan(
 		&o.CreatedAt,
 		&o.UpdatedAt,
@@ -617,27 +675,38 @@ func (s *Store) ListPaymentsByOrder(
 
 	return payments, rows.Err()
 }
-//Инициализация базы данных
-func InitDB()(*Store,error){
-    ctx,cancel:= context.WithTimeout(
-       context.Background(),
-       30*time.Second,
-    )
-    defer cancel()
 
-    err:=CreateDatabase(ctx,os.Getenv("PG_ADMIN_DSN"),"crypto_payments")
-    if err !=nil{
-       return nil,err
-    }
-    
-    db,err:=Open(ctx,os.Getenv("DATABASE_URL"))
-    if err !=nil{
-       return nil,err
-    }
+// Prepare создаёт базу данных под учётной записью администратора.
+//
+// Раньше InitDB делал это при КАЖДОМ запуске: сервис постоянно держал DSN
+// с правами на создание баз (PG_ADMIN_DSN). Если сервис взломают, такие
+// права дают доступ ко всем базам кластера. Теперь это отдельная разовая
+// команда (флаг -init-db), а обычный запуск подключается только к своей базе.
+func Prepare(ctx context.Context, adminDSN string) error {
+	if adminDSN == "" {
+		return fmt.Errorf("PG_ADMIN_DSN не задан")
+	}
+	return CreateDatabase(ctx, adminDSN, "crypto_payments")
+}
 
-    err = db.Migrate(ctx);if err !=nil{
-       fmt.Println("Таблица уже существует")
-       return db,nil
-    }
-    return db,nil
+// Connect подключается к рабочей базе и создаёт таблицы.
+//
+// Раньше ошибка миграции подменялась сообщением «Таблица уже существует»,
+// и сервер продолжал работу с неполной схемой. Таблицы создаются с
+// IF NOT EXISTS, так что любая ошибка здесь — настоящая, и её нужно вернуть.
+func Connect(ctx context.Context, dsn string) (*Store, error) {
+	if dsn == "" {
+		return nil, fmt.Errorf("DATABASE_URL не задан")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	db, err := Open(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Migrate(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return db, nil
 }

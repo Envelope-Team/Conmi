@@ -97,10 +97,16 @@ func New(cfg Config) (*Monitor, error) {
 	}
 
 	parsedURL, err := url.Parse(cfg.BaseURL)
+	// Ответ этого API решает, оплачен ли заказ. По открытому HTTP его может
+	// подменить любой посредник в сети и «подтвердить» несуществующий платёж.
+	// Поэтому HTTP разрешён только для локального узла (127.0.0.1/localhost),
+	// а всё остальное должно идти по HTTPS.
+	localHTTP := parsedURL != nil && parsedURL.Scheme == "http" &&
+		(parsedURL.Hostname() == "127.0.0.1" || parsedURL.Hostname() == "localhost" || parsedURL.Hostname() == "::1")
 	if err != nil ||
 		parsedURL.Host == "" ||
-		(parsedURL.Scheme != "https" && parsedURL.Scheme != "http") {
-		return nil, fmt.Errorf("invalid Bitcoin API URL")
+		(parsedURL.Scheme != "https" && !localHTTP) {
+		return nil, fmt.Errorf("invalid Bitcoin API URL: use https (http only for localhost)")
 	}
 
 	if cfg.RequiredConfirmations < 1 {
