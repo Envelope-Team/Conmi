@@ -33,27 +33,6 @@
 
 Нет push-уведомлений о сообщениях при закрытом чате, синхронизации аккаунта между устройствами, восстановления переписки после потери токена, сквозного шифрования и неограниченной истории. В группе действует одно принятое правило в каждый момент. На телефоне может быть одна входящая связь и несколько исходящих. Нет автоматического удаления заброшенных комнат и их медиа, серверного мониторинга квот и встроенного ограничения частоты запросов. Настройки доступности и особенности фоновой работы зависят от модели телефона. Это тестовая сборка с прежним тестовым сертификатом.
 
-## Как перенести проект на GitHub
-
-В архиве каталог source — самостоятельный корень репозитория. В нём src, res, assets, AndroidManifest.xml, Build.ps1, сервер, тесты, .gitignore и документация. Рабочие данные сервера и ключи остаются у владельца.
-
-1. В GitHub создайте пустой Private-репозиторий, например conmi-android. На странице создания оставьте инициализацию README и .gitignore выключенной.
-2. Откройте PowerShell в распакованном каталоге source и выполните:
-
-    git init -b main
-    git add .
-    git status --short
-    git commit -m "Import Conmi Android and API 0.8"
-
-3. Подставьте свой GitHub-логин и имя созданного репозитория:
-
-    git remote add origin https://github.com/YOUR-LOGIN/conmi-android.git
-    git push -u origin main
-
-4. Если Git запросит вход, войдите своим GitHub-аккаунтом. В GitHub Releases можно создать тег v0.8 и вручную приложить готовый APK. Отправка исходников на GitHub сама по себе не обновляет VPS.
-
-Инструкция GitHub: https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github
-
 ## Сборка и проверка
 
 Нужны Windows PowerShell, JDK 17, android.jar платформы 35 и каталог Build Tools с aapt2.exe, zipalign.exe, core-lambda-stubs.jar, lib/d8.jar и lib/apksigner.jar. Сборка использует javac, D8 и apksigner. Gradle не требуется. Пакет org.pleta.conmi.preview, versionCode 13. Для обновления установленных копий понадобится прежний файл ключа.
