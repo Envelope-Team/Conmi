@@ -22,3 +22,21 @@ conmi-build-*/
 Conmi-Operator/
 *.credential.xml
 *password.txt
+
+# Ключи и учётные данные, которые раньше исключались только внутри android/.
+# Правила из android/.gitignore на остальной репозиторий не действуют, так что
+# хранилище ключей подписи (*.keystore) в gRPC/ или в корне попало бы в git.
+*.keystore
+.ssh/
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Резервные копии и логи: в них бывают дампы баз, токены и персональные данные.
+backup*/
+*.bak
+*.log
+
+# Собранные бинарники Go (go build в gRPC/ создаёт файл с именем модуля Server).
+gRPC/Server
+gRPC/client
