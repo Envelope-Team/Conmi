@@ -87,8 +87,8 @@ public class PauseNetwork extends VpnService {
             Calendar cal=Calendar.getInstance();cal.setTimeInMillis(now);
             String clock=String.format(Locale.US,"%02d:%02d",cal.get(Calendar.HOUR_OF_DAY),cal.get(Calendar.MINUTE));
             String start=rule.getString("start"),end=rule.getString("end");
-            boolean after=clock.compareTo(start)>=0,before=clock.compareTo(end)<0;
-            boolean paused=start.compareTo(end)<0?after&&before:after||before;
+            // Окно может переходить через полночь; проверка — в ClockCore.inWindow (покрыта тестами).
+            boolean paused=ClockCore.inWindow(clock,start,end);
             if(paused && tunnel==null){
                 tunnel=new Builder().setSession("Conmi").addAddress("10.138.0.1",32).addAddress("fd35:cc::1",128)
                     .addRoute("0.0.0.0",0).addRoute("::",0).addDisallowedApplication(getPackageName()).establish();

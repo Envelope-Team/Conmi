@@ -41,10 +41,6 @@ final class TrustedClock {
 
     /** Имя отдельного файла настроек, чтобы не смешивать с правилами. */
     private static final String FILE = "trustedClock";
-    /** floor сохраняем на диск не чаще раза в минуту: это нижняя граница после перезагрузки. */
-    private static final long FLOOR_STEP = 60_000L;
-    /** Расхождение меньше двух минут (обычная NTP-коррекция) считаем отсутствием подмены. */
-    static final long TOLERANCE = 120_000L;
     /** Повторная синхронизация в фоне: не чаще раза в 2 минуты при ошибках... */
     private static final long RETRY = 120_000L;
     /** ...и не чаще раза в 6 часов, если время уже подтверждено сервером в этом процессе. */
@@ -72,42 +68,21 @@ final class TrustedClock {
         }
     }
 
-    /** Текущее доверенное время в миллисекундах Unix. Потокобезопасно. */
+    /**
+     * Текущее доверенное время в миллисекундах Unix. Потокобезопасно.
+     * Расчёт — в ClockCore (его проверяет qa/TrustedClockCheck.java), здесь
+     * только чтение и сохранение якоря.
+     */
     static synchronized long now(Context c) {
         SharedPreferences p = prefs(c);
-        long elapsed = SystemClock.elapsedRealtime();
-        int boot = bootCount(c);
-
-        if (!p.contains("anchorWall")) {
-            // Первый запуск: опереться не на что, кроме системных часов.
-            long wall = System.currentTimeMillis();
-            anchor(p, wall, elapsed, boot, wall);
-            return wall;
-        }
-
-        long anchorWall = p.getLong("anchorWall", 0);
-        long anchorElapsed = p.getLong("anchorElapsed", 0);
-        int anchorBoot = p.getInt("anchorBoot", -1);
-        long floor = p.getLong("floor", anchorWall);
-
-        // Та же загрузка, если номер загрузки совпал (или неизвестен) и
-        // монотонный счётчик не «откатился» назад.
-        boolean sameBoot = elapsed >= anchorElapsed && (boot < 0 || anchorBoot < 0 || boot == anchorBoot);
-
-        long trusted;
-        if (sameBoot) {
-            trusted = anchorWall + (elapsed - anchorElapsed);
-        } else {
-            // Была перезагрузка: нижняя оценка = последнее известное время + время с загрузки.
-            trusted = floor + elapsed;
-            anchor(p, trusted, elapsed, boot, trusted);
-            return trusted;
-        }
-
-        // Время не может идти назад относительно сохранённой нижней границы.
-        if (trusted < floor) trusted = floor;
-        if (trusted - floor >= FLOOR_STEP) p.edit().putLong("floor", trusted).apply();
-        return trusted;
+        ClockCore.Anchor a = p.contains("anchorWall")
+            ? new ClockCore.Anchor(true, p.getLong("anchorWall", 0), p.getLong("anchorElapsed", 0),
+                p.getInt("anchorBoot", -1), p.getLong("floor", p.getLong("anchorWall", 0)))
+            : ClockCore.Anchor.none();
+        ClockCore.Result r = ClockCore.now(a, SystemClock.elapsedRealtime(), bootCount(c), System.currentTimeMillis());
+        if (r.newAnchor != null) anchor(p, r.newAnchor.wall, r.newAnchor.elapsed, r.newAnchor.boot, r.newAnchor.floor);
+        else if (r.saveFloor) p.edit().putLong("floor", r.trusted).apply();
+        return r.trusted;
     }
 
     /**
@@ -118,7 +93,7 @@ final class TrustedClock {
      */
     static synchronized void sync(Context c, long serverMillis) {
         // Отбрасываем явный мусор: отсутствующий заголовок или дату раньше 2024 года.
-        if (serverMillis < 1_704_067_200_000L) return;
+        if (!ClockCore.plausibleServerTime(serverMillis)) return;
         long elapsed = SystemClock.elapsedRealtime();
         // Чат опрашивает сервер каждые 5 секунд. Если наш прогноз совпадает с сервером
         // (заголовок Date точен до секунды, отсюда допуск 2 с) и недавно уже была
@@ -179,8 +154,7 @@ final class TrustedClock {
      * интервал запроса приходится сдвигать. Малые расхождения обнуляем.
      */
     static long skew(Context c) {
-        long skew = System.currentTimeMillis() - now(c);
-        return Math.abs(skew) < TOLERANCE ? 0 : skew;
+        return ClockCore.skew(System.currentTimeMillis(), now(c));
     }
 
     private static void anchor(SharedPreferences p, long wall, long elapsed, int boot, long floor) {

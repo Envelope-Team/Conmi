@@ -35,7 +35,7 @@ final class Budget {
         // засчитать лишнее время (в том числе скачок часов внутри открытого приложения),
         // но не позволит обнулить учёт: при сомнении ограничение сохраняется.
         long trustedStart=Math.max(day.getTimeInMillis(),since),skew=TrustedClock.skew(c);
-        long start=Math.min(trustedStart,trustedStart+skew),cut=Math.max(start,now-30000);
+        long start=ClockCore.usageStart(trustedStart,skew),cut=Math.max(start,now-30000);
         UsageClock prefix=prefixes.get(start);
         long begin=prefix==null?start-86400000L:prefix.last;
         UsageEvents events=((UsageStatsManager)c.getSystemService(Context.USAGE_STATS_SERVICE)).queryEvents(begin,now);
