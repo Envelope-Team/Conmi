@@ -46,3 +46,6 @@ gRPC/client
 # pixi environments
 .pixi/*
 !.pixi/config.toml
+
+# Android SDK location
+android/sdk

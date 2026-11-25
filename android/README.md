@@ -31,11 +31,13 @@
 
 ## Сборка и проверка
 
-Нужны Windows PowerShell, JDK 17, android.jar платформы 35 и каталог Build Tools с aapt2.exe, zipalign.exe, core-lambda-stubs.jar, lib/d8.jar и lib/apksigner.jar. Сборка использует javac, D8 и apksigner. Gradle не требуется. Пакет org.pleta.conmi.preview, versionCode 13. Для обновления установленных копий понадобится прежний файл ключа.
+Нужны Windows PowerShell и Pixi.
+Зайти в окружение `pixi shell` и запустить Install.ps1 в директории `android`. Установит SDK в директорию `android\sdk`.
+Сборка использует javac, D8 и apksigner. Gradle не требуется. Пакет org.pleta.conmi.preview, versionCode 13. Для обновления установленных копий понадобится прежний файл ключа.
 
 Укажите в окружении CONMI_KEYSTORE (полный путь к ключу владельца) и CONMI_SIGN_PASSWORD. Передайте пути ваших инструментов:
 
-    .\Build.ps1 -BuildTools "C:\Android\build-tools\YOUR-VERSION" -AndroidJar "C:\Android\platforms\android-35\android.jar" -Jdk "C:\Java\jdk-17"
+    .\Build.ps1 -BuildTools "C:\Conmi\android\sdk\build-tools\35.0.1" -AndroidJar "C:\Conmi\android\sdk\platforms\android-35\android.jar" -Jdk "C:\Conmi\.pixi\envs\default\Library"
 
 Результат — Conmi-test.apk. Для серверных тестов из корня source выполните:
 

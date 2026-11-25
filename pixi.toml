@@ -1,6 +1,6 @@
 [workspace]
 authors = ["Kir Vinogradov <kirvin1729@gmail.com>"]
-channels = ['conda-forge']
+channels = ["https://prefix.dev/kirvin1729/dependencies", 'conda-forge']
 name = "Conmi"
 platforms = ['win-64', 'linux-64']
 version = "0.1.0"
@@ -9,3 +9,7 @@ version = "0.1.0"
 
 [dependencies]
 nodejs = "24.22.3.*"
+openjdk = "17.*"
+android-cli = ">=15859902,<15859903"
+powershell = ">=7.6.10,<8"
+dotnet = ">=11.0.100,<12"
