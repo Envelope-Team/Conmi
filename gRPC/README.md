@@ -11,7 +11,7 @@ go run .                          # обычный запуск
 GRPC_TOKEN=... go run ./cmd/client   # тестовый заказ
 ```
 
-Нужен Go 1.25+ и PostgreSQL. Переменные окружения описаны в `data.env.example`. Их можно задать и без файла, например через systemd или Docker secrets.
+Нужен Go 1.26+ и PostgreSQL. Переменные окружения описаны в `data.env.example`. Их можно задать и без файла, например через systemd или Docker secrets.
 
 ## Безопасность
 

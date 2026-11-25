@@ -7,7 +7,7 @@
 | API чатов, поддержка, проверки Windows UI | Node.js 24+ (используются `node:sqlite` и `fetch`) |
 | Android | JDK 17+, Android SDK: `platforms/android-35`, `build-tools` 35 (`aapt2`, `d8`, `zipalign`, `apksigner`) |
 | Windows native и Strict | Windows 10/11 x64, .NET Framework 4.x (компилятор `csc` из него), PowerShell |
-| Платёжный сервер | Go 1.25+, PostgreSQL 12+ (проверено на 17) или Docker для тестов |
+| Платёжный сервер | Go 1.26+, PostgreSQL 12+ (проверено на 17) или Docker для тестов |
 | Публикация поддержки | `npx wrangler` (ставится по требованию) |
 
 ## Получить код
