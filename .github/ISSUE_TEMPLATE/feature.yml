@@ -1,0 +1,37 @@
+name: Предложение
+description: Новая возможность или улучшение
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает
+      description: Опишите ситуацию пользователя, а не готовое решение.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предложение
+  - type: dropdown
+    id: component
+    attributes:
+      label: Компонент
+      multiple: true
+      options:
+        - Android-клиент
+        - Windows Live
+        - Browser Guard
+        - Conmi Strict
+        - API чатов
+        - Сайт поддержки
+        - Платёжный сервер
+        - Документация
+  - type: checkboxes
+    id: principle
+    attributes:
+      label: Принцип добровольности
+      description: Conmi не следит за людьми и оставляет видимый выход из ограничений (docs/security.md).
+      options:
+        - label: Предложение не делает ограничения скрытыми или неснимаемыми и не добавляет слежку
+          required: true

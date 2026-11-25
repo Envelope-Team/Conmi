@@ -86,6 +86,20 @@ $BT/aapt2 link -A assets -I $JAR --manifest AndroidManifest.xml --java $W/gen -o
 mkdir $W/classes && javac --release 8 -encoding UTF-8 -cp $JAR -d $W/classes $(find src $W/gen -name '*.java')
 ```
 
+## CI
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) при каждом пуше в `main` и каждом pull request параллельно запускает:
+
+| Задача | Раннер | Что делает |
+|---|---|---|
+| `node` | Ubuntu | `qa/chat.mjs`, `qa/worker.mjs`, все `*-check.cjs` Windows-интерфейса |
+| `android` | Ubuntu | Компиляция приложения (aapt2 + javac), `TrustedClockCheck`, `PinCheck`, `ClockCheck`, `InvitationCheck` |
+| `go` | Ubuntu + PostgreSQL 17 | `go build`, `go vet`, `go test` с интеграцией базы, `govulncheck` |
+| `windows` | Windows | Сборка `Conmi.Live.exe` и Strict, `Test-Build.ps1`, `http-smoke.cjs`, `native-smoke.cjs` |
+| `secrets` | Ubuntu | gitleaks по коммитам пуша или pull request (настройки — `.gitleaks.toml`) |
+
+Красный CI — повод не сливать pull request. Если упал `secrets`, сначала смените утёкший секрет, а потом переписывайте коммит ([security.md](security.md#если-секрет-утёк)).
+
 ## Перед pull request
 
 - [ ] Прогнаны тесты затронутых компонентов.
