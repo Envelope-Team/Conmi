@@ -2,6 +2,9 @@
 
 ## Что нужно установить
 
+[Pixi](https://pixi.prefix.dev/latest/installation/) используется для автоматической установки всех инструментов через
+`pixi shell` под Windows и Linux
+
 | Компонент | Инструменты |
 |---|---|
 | API чатов, поддержка, проверки Windows UI | Node.js 24+ (используются `node:sqlite` и `fetch`) |
