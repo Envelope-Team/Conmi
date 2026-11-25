@@ -6,6 +6,15 @@ platforms = ['win-64', 'linux-64']
 version = "0.1.0"
 
 [tasks]
+android-deps = {cmd = 'powershell -File android/Install.ps1', cwd = 'android'}
+android-build = {
+    cmd = 'powershell -File Build.ps1 -BuildTools "sdk/build-tools/35.0.1" -AndroidJar "sdk/platforms/android-35/android.jar" -Jdk "../.pixi/envs/default/Library"',
+    depends-on = ['android-deps'],
+    cwd = 'android'
+}
+server-test = {cmd = 'node qa/chat.mjs', cwd = 'android'}
+windows-build = 'powershell -File windows/Live/Build.ps1'
+windows = {cmd = 'node windows/Live/server.cjs', depends-on = ['windows-build']}
 
 [dependencies]
 nodejs = "24.22.3.*"
