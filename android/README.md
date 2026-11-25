@@ -32,15 +32,13 @@
 ## Сборка и проверка
 
 Нужны Windows PowerShell и Pixi.
-Зайти в окружение `pixi shell` и запустить Install.ps1 в директории `android`. Установит SDK в директорию `android\sdk`.
+Зайти в окружение `pixi shell`.
 Сборка использует javac, D8 и apksigner. Gradle не требуется. Пакет org.pleta.conmi.preview, versionCode 13. Для обновления установленных копий понадобится прежний файл ключа.
 
-Укажите в окружении CONMI_KEYSTORE (полный путь к ключу владельца) и CONMI_SIGN_PASSWORD. Передайте пути ваших инструментов:
+Укажите в окружении CONMI_KEYSTORE (полный путь к ключу владельца) и CONMI_SIGN_PASSWORD.
 
-    .\Build.ps1 -BuildTools "C:\Conmi\android\sdk\build-tools\35.0.1" -AndroidJar "C:\Conmi\android\sdk\platforms\android-35\android.jar" -Jdk "C:\Conmi\.pixi\envs\default\Library"
+Выполните `pixi run android-build`
 
-Результат — Conmi-test.apk. Для серверных тестов из корня source выполните:
-
-    node qa/chat.mjs
+Результат — Conmi-test.apk. Для серверных тестов из корня source выполните `pixi run server-test`
 
 Тесты используют локальный сервер и временную SQLite. Они не обращаются к боевым перепискам и не запускают Android. В этой версии выполнены 72 проверки HTTP, включая повтор отправки, доставку приложенных байтов, изоляцию между участниками, одноразовые коды и сохранность данных после перезапуска.
