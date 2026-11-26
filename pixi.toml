@@ -5,22 +5,46 @@ name = "Conmi"
 platforms = ['win-64', 'linux-64']
 version = "0.1.0"
 
-[tasks]
+# Общие инструменты: Node.js нужен API чатов, поддержке и Windows Live.
+[feature.node.dependencies]
+nodejs = "24.22.3.*"
+
+[feature.android.dependencies]
+openjdk = "17.*"
+android-cli = ">=15859902,<15859903"
+powershell = ">=7.6.10,<8"
+
+[feature.android.tasks]
 android-deps = 'android --no-metrics sdk install --sdk=android/sdk build-tools/35.0.1@35.0.1 platforms/android-35@2.0.0'
 android-build = {
-    cmd = 'pwsh -File Build.ps1 -BuildTools "sdk/build-tools/35.0.1" -AndroidJar "sdk/platforms/android-35/android.jar" -Jdk "../.pixi/envs/default/Library"',
+    cmd = 'pwsh -File Build.ps1 -BuildTools "sdk/build-tools/35.0.1" -AndroidJar "sdk/platforms/android-35/android.jar" -Jdk "$CONDA_PREFIX/Library"',
     depends-on = ['android-deps'],
     cwd = 'android'
 }
 server-test = {cmd = 'node qa/chat.mjs', cwd = 'android'}
+
+[feature.windows.dependencies]
+powershell = ">=7.6.10,<8"
+dotnet = ">=11.0.100,<12"
+
+[feature.windows.tasks]
 windows-build = 'pwsh -File windows/Live/Build.ps1'
 windows = {cmd = 'node windows/Live/server.cjs', depends-on = ['windows-build']}
 
-[dependencies]
-nodejs = "24.22.3.*"
-openjdk = "17.*"
-android-cli = ">=15859902,<15859903"
-powershell = ">=7.6.10,<8"
-dotnet = ">=11.0.100,<12"
+# Платёжный сервер: Go и PostgreSQL (в том числе для интеграционных тестов).
+[feature.server.dependencies]
 go = ">=1.27.4,<2"
 postgresql = ">=19.0,<20"
+
+# Локальный запуск GitHub Actions через act.
+[feature.ci.dependencies]
+act = ">=0.2.98,<0.3"
+
+[environments]
+# Полное окружение: всё сразу, как раньше. `pixi shell` без -e ставит его.
+default = ["node", "android", "windows", "server", "ci"]
+# Минимальные окружения под конкретную платформу/задачу.
+android = ["node", "android"]
+windows = ["node", "windows"]
+server = ["server"]
+ci = ["ci"]

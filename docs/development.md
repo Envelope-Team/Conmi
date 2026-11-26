@@ -2,8 +2,19 @@
 
 ## Что нужно установить
 
-[Pixi](https://pixi.prefix.dev/latest/installation/) используется для автоматической установки всех инструментов через
-`pixi shell` под Windows и Linux
+[Pixi](https://pixi.prefix.dev/latest/installation/) используется для автоматической установки инструментов под Windows и Linux.
+Окружения разделены по платформам, поэтому ставится только нужное:
+
+| Окружение | Вход | Что устанавливает |
+|---|---|---|
+| `default` | `pixi shell` | все инструменты сразу (как раньше) |
+| `android` | `pixi shell -e android` | Node.js, JDK 17, Android CLI, PowerShell |
+| `windows` | `pixi shell -e windows` | Node.js, PowerShell, .NET |
+| `server` | `pixi shell -e server` | Go, PostgreSQL |
+| `ci` | `pixi shell -e ci` | `act` для локального запуска GitHub Actions |
+
+Задачи привязаны к окружениям: например, `pixi run -e android android-build` или `pixi run -e windows windows`.
+Без `-e` используется полное окружение `default`.
 
 | Компонент | Инструменты |
 |---|---|

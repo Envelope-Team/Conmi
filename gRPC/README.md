@@ -11,7 +11,7 @@ go run .                          # обычный запуск
 GRPC_TOKEN=... go run ./cmd/client   # тестовый заказ
 ```
 
-Зайти в окружение `pixi shell`. Переменные окружения описаны в `data.env.example`. Их можно задать и без файла, например через systemd или Docker secrets.
+Зайти в окружение `pixi shell -e server`. Переменные окружения описаны в `data.env.example`. Их можно задать и без файла, например через systemd или Docker secrets.
 
 ## Безопасность
 
