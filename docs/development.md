@@ -10,7 +10,7 @@
 | API чатов, поддержка, проверки Windows UI | Node.js 24+ (используются `node:sqlite` и `fetch`) |
 | Android | JDK 17+, Android SDK: `platforms/android-35`, `build-tools` 35 (`aapt2`, `d8`, `zipalign`, `apksigner`) |
 | Windows native и Strict | Windows 10/11 x64, .NET Framework 4.x (компилятор `csc` из него), PowerShell |
-| Платёжный сервер | Go 1.25+, PostgreSQL 12+ (проверено на 17) или Docker для тестов |
+| Платёжный сервер | Go 1.26+, PostgreSQL 12+ (проверено на 17) или Docker для тестов |
 | Публикация поддержки | `npx wrangler` (ставится по требованию) |
 
 ## Получить код
@@ -88,6 +88,20 @@ $BT/aapt2 compile --dir res -o $W/res.zip
 $BT/aapt2 link -A assets -I $JAR --manifest AndroidManifest.xml --java $W/gen -o $W/raw.apk $W/res.zip
 mkdir $W/classes && javac --release 8 -encoding UTF-8 -cp $JAR -d $W/classes $(find src $W/gen -name '*.java')
 ```
+
+## CI
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) при каждом пуше в `main` и каждом pull request параллельно запускает:
+
+| Задача | Раннер | Что делает |
+|---|---|---|
+| `node` | Ubuntu | `qa/chat.mjs`, `qa/worker.mjs`, все `*-check.cjs` Windows-интерфейса |
+| `android` | Ubuntu | Компиляция приложения (aapt2 + javac), `TrustedClockCheck`, `PinCheck`, `ClockCheck`, `InvitationCheck` |
+| `go` | Ubuntu + PostgreSQL 17 | `go build`, `go vet`, `go test` с интеграцией базы, `govulncheck` |
+| `windows` | Windows | Сборка `Conmi.Live.exe` и Strict, `Test-Build.ps1`, `http-smoke.cjs`, `native-smoke.cjs` |
+| `secrets` | Ubuntu | gitleaks по коммитам пуша или pull request (настройки — `.gitleaks.toml`) |
+
+Красный CI — повод не сливать pull request. Если упал `secrets`, сначала смените утёкший секрет, а потом переписывайте коммит ([security.md](security.md#если-секрет-утёк)).
 
 ## Перед pull request
 

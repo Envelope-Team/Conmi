@@ -1,0 +1,23 @@
+# Настройки поиска секретов gitleaks (запускается в CI, см. .github/workflows/ci.yml).
+# Используются стандартные правила gitleaks плюс исключения для заведомо
+# фиктивных значений в тестах и примерах.
+#
+# Локально:  gitleaks detect --source . --config .gitleaks.toml --log-opts="origin/main..HEAD"
+#
+# Добавляйте исключение, только если значение точно не настоящий секрет.
+# Исключение для целого файла скрывает и настоящие утечки в нём.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Фиктивные значения в тестах, примерах и документации"
+regexes = [
+  '''correct-horse-battery-staple''',   # пароль кабинета в support/qa/worker.mjs
+  '''local-dev-password''',             # пример .dev.vars в docs/development.md
+  '''ci-only''',                        # пароль временной базы в CI
+  '''<[a-zа-яё _-]+>''',                # заполнители вида <пароль>, <токен>
+]
+paths = [
+  '''(^|/)[^/]*\.env\.example$''',      # шаблоны конфигурации с пустыми значениями
+]

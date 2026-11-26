@@ -9,10 +9,6 @@ import android.text.InputType;
 import android.util.Base64;
 import android.widget.EditText;
 import android.widget.Toast;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 
 /**
  * Хранение и проверка PIN, закрывающего настройки.
@@ -40,12 +36,15 @@ import javax.crypto.spec.PBEKeySpec;
 final class PinGuard {
     private PinGuard() {}
 
-    /** Число итераций PBKDF2: проверка занимает доли секунды даже на старых телефонах. */
-    private static final int ITERATIONS = 20_000;
-    private static final int FREE_ATTEMPTS = 5;
-    private static final long BASE_DELAY = 30_000L;
-    private static final long MAX_DELAY = 3_600_000L;
-    static final int MIN_LENGTH = 4, MAX_LENGTH = 12;
+    // Хеширование, сравнение и расчёт паузы — в PinCrypto (без Android,
+    // проверяется qa/PinCheck.java). Здесь только хранение и интерфейс.
+    static final int MIN_LENGTH = PinCrypto.MIN_LENGTH, MAX_LENGTH = PinCrypto.MAX_LENGTH;
+
+    /** Base64 Android: стандартный алфавит без переносов, как java.util.Base64 в тестах. */
+    private static final PinCrypto.Codec CODEC = new PinCrypto.Codec() {
+        public String encode(byte[] bytes) { return Base64.encodeToString(bytes, Base64.NO_WRAP); }
+        public byte[] decode(String text) { return Base64.decode(text, Base64.NO_WRAP); }
+    };
 
     private static SharedPreferences p(Context c) {
         return c.getSharedPreferences("parental", Context.MODE_PRIVATE);
@@ -59,7 +58,7 @@ final class PinGuard {
 
     /** Допустимый формат: только цифры, от 4 до 12 знаков. */
     static boolean valid(String pin) {
-        return pin != null && pin.length() >= MIN_LENGTH && pin.length() <= MAX_LENGTH && pin.matches("[0-9]+");
+        return PinCrypto.valid(pin);
     }
 
     /**
@@ -129,18 +128,16 @@ final class PinGuard {
             migrate(c);
             SharedPreferences p = p(c);
             if (remainingBlock(c) > 0) return false;
-            boolean ok = matches(p.getString("pinHash", ""), entered == null ? "" : entered);
+            boolean ok = PinCrypto.matches(p.getString("pinHash", ""), entered == null ? "" : entered, CODEC);
             if (ok) {
                 p.edit().putInt("pinFails", 0).putLong("pinBlockedUntil", 0).commit();
                 return true;
             }
             int fails = p.getInt("pinFails", 0) + 1;
             SharedPreferences.Editor e = p.edit().putInt("pinFails", fails);
-            if (fails >= FREE_ATTEMPTS) {
-                // 30 с, 60 с, 120 с... удваиваем, но не дольше часа. Сдвиг ограничен, чтобы не было переполнения.
-                long delay = Math.min(MAX_DELAY, BASE_DELAY << Math.min(fails - FREE_ATTEMPTS, 7));
-                e.putLong("pinBlockedUntil", TrustedClock.now(c) + delay);
-            }
+            // 30 с, 60 с, 120 с... не дольше часа (PinCrypto.lockoutDelay).
+            long delay = PinCrypto.lockoutDelay(fails);
+            if (delay > 0) e.putLong("pinBlockedUntil", TrustedClock.now(c) + delay);
             e.commit();
             return false;
         }
@@ -158,8 +155,6 @@ final class PinGuard {
         Toast.makeText(c, "Слишком много неверных попыток. Повторите через " + text, Toast.LENGTH_LONG).show();
     }
 
-    // ---------- Хеширование ----------
-
     /**
      * PBKDF2WithHmacSHA256 доступен с Android 8.0 (API 26). На API 24–25 есть
      * только PBKDF2WithHmacSHA1. Для PBKDF2 он по-прежнему безопасен:
@@ -171,39 +166,6 @@ final class PinGuard {
     }
 
     static String hash(String pin) {
-        byte[] salt = new byte[16];
-        new SecureRandom().nextBytes(salt);
-        String alg = algorithm();
-        byte[] dk = derive(alg, pin, salt, ITERATIONS);
-        return alg + "$" + ITERATIONS + "$" + b64(salt) + "$" + b64(dk);
-    }
-
-    private static boolean matches(String stored, String pin) {
-        try {
-            String[] parts = stored.split("\\$");
-            if (parts.length != 4) return false;
-            byte[] salt = Base64.decode(parts[2], Base64.NO_WRAP);
-            byte[] expected = Base64.decode(parts[3], Base64.NO_WRAP);
-            byte[] actual = derive(parts[0], pin, salt, Integer.parseInt(parts[1]));
-            // Сравнение за постоянное время: по задержке нельзя узнать, сколько байтов совпало.
-            return MessageDigest.isEqual(expected, actual);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private static byte[] derive(String alg, String pin, byte[] salt, int iterations) {
-        PBEKeySpec spec = new PBEKeySpec(pin.toCharArray(), salt, iterations, 256);
-        try {
-            return SecretKeyFactory.getInstance(alg).generateSecret(spec).getEncoded();
-        } catch (Exception e) {
-            throw new IllegalStateException("PBKDF2 недоступен", e);
-        } finally {
-            spec.clearPassword();
-        }
-    }
-
-    private static String b64(byte[] bytes) {
-        return Base64.encodeToString(bytes, Base64.NO_WRAP);
+        return PinCrypto.hash(pin, algorithm(), CODEC);
     }
 }

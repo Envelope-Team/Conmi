@@ -325,7 +325,7 @@ npx wrangler deploy
 
 ## Как мы работаем с репозиторием
 
-Правила коммитов, веток и pull request — в [`CONTRIBUTING.md`](CONTRIBUTING.md). Коротко: сообщения коммитов пишем по [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), например `fix(android): не снимать паузу при переводе часов`.
+Правила коммитов, веток и pull request — в [`CONTRIBUTING.md`](CONTRIBUTING.md). Как сообщить об уязвимости — в [`SECURITY.md`](SECURITY.md), история изменений — в [`CHANGELOG.md`](CHANGELOG.md). При каждом пуше и pull request GitHub Actions автоматически прогоняет все тесты и ищет секреты в коммитах ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). Коротко: сообщения коммитов пишем по [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), например `fix(android): не снимать паузу при переводе часов`.
 
 ### Ветки
 

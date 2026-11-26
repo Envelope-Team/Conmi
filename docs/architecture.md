@@ -99,6 +99,6 @@ sequenceDiagram
 | Android | Java 8, Android SDK (minSdk 24, targetSdk 32), WebView | Нет (сборка без Gradle) |
 | API чатов | Node.js 24, `node:http`, `node:sqlite` | Нет |
 | Поддержка | Cloudflare Workers, D1 | `wrangler` только для публикации |
-| Платежи | Go 1.25+, gRPC, PostgreSQL | `grpc`, `pgx`, `btcd`, `go-ethereum` (см. `gRPC/go.mod`) |
+| Платежи | Go 1.26+, gRPC, PostgreSQL | `grpc`, `pgx`, `btcd`, `go-ethereum` (см. `gRPC/go.mod`) |
 
 Почти все компоненты работают без сторонних библиотек. Это осознанный выбор: меньше зависимостей — меньше уязвимостей в цепочке поставок и проще аудит.

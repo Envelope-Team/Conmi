@@ -74,7 +74,7 @@ npx wrangler deploy
 
 1. PostgreSQL с отдельным пользователем для сервиса, у которого права только на базу `crypto_payments`.
 2. Один раз: `go run . -init-db` с `PG_ADMIN_DSN` (или создать базу вручную).
-3. Сборка: `go build -o conmi-payments .` (Go 1.25+).
+3. Сборка: `go build -o conmi-payments .` (Go 1.26+).
 4. Запуск с переменными из [payments-grpc.md](payments-grpc.md#конфигурация), лучше как systemd-сервис с `EnvironmentFile=` вне репозитория (права `600`).
 5. Если клиенты подключаются по сети — TLS-сертификат и `GRPC_ADDR` на нужный интерфейс. Иначе оставьте `127.0.0.1:5003`.
 

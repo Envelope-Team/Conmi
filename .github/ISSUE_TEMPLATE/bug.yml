@@ -1,0 +1,53 @@
+name: Ошибка
+description: Что-то работает не так, как описано
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Нашли уязвимость?** Не создавайте issue, сообщите по инструкции из [SECURITY.md](../blob/main/SECURITY.md).
+        Не прикладывайте пароли, токены, коды приглашений и личные данные.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Компонент
+      options:
+        - Android-клиент
+        - Windows Live
+        - Browser Guard
+        - Conmi Strict
+        - API чатов (api.pleta.org)
+        - Сайт поддержки
+        - Платёжный сервер
+        - Документация
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия и окружение
+      placeholder: "Android 0.8-test, Pixel 7, Android 14 / Windows 11 23H2, Live 1.6, Chrome 131"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      placeholder: |
+        1. Открыть …
+        2. Нажать …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Что ожидалось и что произошло
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи, скриншоты
+      description: Перед отправкой уберите из логов токены, коды обращений и личные данные.
+      render: text
