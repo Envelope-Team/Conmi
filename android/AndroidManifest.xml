@@ -17,7 +17,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.KLETb"
+            android:theme="@style/TabWindow"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -27,14 +27,15 @@
         </activity>
         
 
-        <activity android:name=".SettingsActivity" />
+        <activity android:name=".DemoActivity" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:theme="@style/TabWindow" />
         <activity android:name=".LimitActivity" />
         
         
         <activity android:name=".ProtectionActivity" />
 
 
-    <activity android:name=".ChatActivity" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="conmi" android:host="invite"/></intent-filter></activity><activity android:name=".RuleActivity" android:exported="false"/><service android:name=".LimitNotice" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="Лимиты Conmi"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/limit_notice"/></service><service android:name=".PauseNetwork" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE"><intent-filter><action android:name="android.net.VpnService"/></intent-filter></service>
+    <activity android:name=".ChatActivity" android:theme="@style/TabWindow" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" android:exported="true"><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="conmi" android:host="invite"/></intent-filter></activity><activity android:name=".RuleActivity" android:exported="false"/><service android:name=".LimitNotice" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="Лимиты Conmi"><intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter><meta-data android:name="android.accessibilityservice" android:resource="@xml/limit_notice"/></service><service android:name=".PauseNetwork" android:exported="false" android:permission="android.permission.BIND_VPN_SERVICE"><intent-filter><action android:name="android.net.VpnService"/></intent-filter></service>
         <!-- Восстановление ограничений после перезагрузки и обновления приложения.
              BOOT_COMPLETED и MY_PACKAGE_REPLACED отправляет только система (protected
              broadcasts), поэтому exported="true" здесь безопасен: другие приложения

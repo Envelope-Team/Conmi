@@ -20,6 +20,7 @@ public class PauseNetwork extends VpnService {
     static boolean pending(Context c) {
         try {
             JSONObject rule = new JSONObject(c.getSharedPreferences("budget", 0).getString("rule", "{}"));
+            rule=RuleSet.find(rule,"internet","night");
             return "accepted".equals(rule.optString("state")) && rule.optLong("until") > TrustedClock.now(c)
                 && Arrays.asList("internet", "night").contains(rule.optString("kind"));
         } catch (Exception e) {
@@ -66,13 +67,13 @@ public class PauseNetwork extends VpnService {
         NotificationManager manager = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder n;
         if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(new NotificationChannel("pause", "Расписание Conmi", NotificationManager.IMPORTANCE_LOW));
+            manager.createNotificationChannel(new NotificationChannel("pause", Strings.get(c,"Расписание Conmi"), NotificationManager.IMPORTANCE_LOW));
             n = new Notification.Builder(c, "pause");
         } else n = new Notification.Builder(c);
         PendingIntent open = PendingIntent.getActivity(c, 1, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE);
         manager.notify(24, n.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Пауза интернета не восстановлена")
-            .setContentText("Откройте Conmi → Задания и включите расписание снова")
+            .setContentTitle(Strings.get(c,"Пауза интернета не восстановлена"))
+            .setContentText(Strings.get(c,"Откройте Conmi и включите расписание снова"))
             .setContentIntent(open).setAutoCancel(true).build());
     }
 
@@ -82,6 +83,7 @@ public class PauseNetwork extends VpnService {
             // Все сравнения идут по доверенному времени, а не по System.currentTimeMillis().
             // Иначе перевод часов вперёд досрочно заканчивал правило, а перевод на дневное
             // время выводил из ночного окна паузы.
+            rule=RuleSet.find(rule,"internet","night");
             long now=TrustedClock.now(PauseNetwork.this);
             if(!"accepted".equals(rule.optString("state")) || rule.optLong("until")<=now || !Arrays.asList("internet","night").contains(rule.optString("kind"))){stopSelf();return;}
             Calendar cal=Calendar.getInstance();cal.setTimeInMillis(now);
@@ -111,10 +113,10 @@ public class PauseNetwork extends VpnService {
         if(intent==null&&!(wanted(this)&&pending(this))){stopSelf();return START_NOT_STICKY;}
         NotificationManager manager=(NotificationManager)getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder n;
-        if(Build.VERSION.SDK_INT>=26){manager.createNotificationChannel(new NotificationChannel("pause","Расписание Conmi",NotificationManager.IMPORTANCE_LOW));n=new Notification.Builder(this,"pause");}
+        if(Build.VERSION.SDK_INT>=26){manager.createNotificationChannel(new NotificationChannel("pause",Strings.get(this,"Расписание Conmi"),NotificationManager.IMPORTANCE_LOW));n=new Notification.Builder(this,"pause");}
         else n=new Notification.Builder(this);
         PendingIntent stop=PendingIntent.getService(this,0,new Intent(this,PauseNetwork.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
-        startForeground(23,n.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Расписание интернета Conmi").setContentText("Нажмите, чтобы остановить расписание").setContentIntent(stop).setOngoing(true).build());
+        startForeground(23,n.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(Strings.get(this,"Расписание интернета Conmi")).setContentText(Strings.get(this,"Нажмите, чтобы остановить расписание")).setContentIntent(stop).setOngoing(true).build());
         timer.removeCallbacks(step);timer.post(step);
         // START_STICKY: если система выгрузит процесс из-за нехватки памяти, она
         // перезапустит сервис, и пауза не пропадёт незаметно. Раньше было START_NOT_STICKY.

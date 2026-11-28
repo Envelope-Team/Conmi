@@ -1,0 +1,42 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#eaf5ff">
+  <title>Conmi · UI Kit 1.5</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./chat.js" defer></script>
+  <script src="./invitations.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body data-theme="icy">
+  <div class="studio">
+    <aside class="studio-controls" aria-label="Панель демонстрации">
+      <div class="studio-logo">Conmi <span>♡</span></div>
+      <div class="studio-kicker">INTERACTIVE DESIGN SYSTEM</div>
+      <h1>UI Kit <em>1.5</em></h1>
+      <p class="studio-lead">Живой макет будущего Android Conmi. Здесь можно спокойно доводить дизайн — без APK, Codex и сервера.</p>
+      <div class="studio-field"><label for="roleSelect">Роль</label><select id="roleSelect"><option value="controller">Я управляю</option><option value="participant">Я участник</option></select></div>
+      <div class="studio-field"><label for="themeSelect">Оформление</label><select id="themeSelect"><option value="icy">Светлая</option><option value="light">Мягкая</option><option value="graphite">Тёмная</option></select></div>
+      <div class="studio-hint"><span>✦</span> Только демоданные. Переключения здесь не влияют на настоящее Android-приложение.</div>
+      <div class="studio-version">CONMI DESIGN / V1.5</div>
+    </aside>
+    <div class="device-frame">
+      <div class="device" id="device">
+        <div class="phone-status"><span>9:41</span><span class="phone-status-icons">●●●  ▰</span></div>
+        <header class="app-header" id="appHeader"><div class="wordmark"><span class="brand-heart">♡</span> Conmi</div><button class="profile-icon" data-top-settings aria-label="Настройки"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.3"/><path d="M5 20c.3-4 2.9-6.1 7-6.1s6.7 2.1 7 6.1"/></svg></button></header>
+        <main class="app-screen" id="screen" aria-live="polite"></main>
+        <nav class="bottom-nav" id="bottomNav" aria-label="Основная навигация">
+          <button data-tab="home" class="nav-tab active" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 11 9-7 9 7v9h-7v-6h-4v6H3z"/></svg><span>Главная</span></button>
+          <button data-tab="chat" class="nav-tab" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3v-4a2 2 0 0 1-1-2V7a2 2 0 0 1 2-2Z"/></svg><span>Чат</span></button>
+          <button data-tab="settings" class="nav-tab" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M10 2h4l.8 2.6 2.2 1.2 2.6-.7 2 3.5-1.9 1.9v2.9l1.9 1.9-2 3.5-2.6-.7-2.2 1.2L14 22h-4l-.8-2.6L7 18.2l-2.6.7-2-3.5 1.9-1.9v-2.9L2.4 8.7l2-3.5 2.6.7 2.2-1.2z"/></svg><span>Настройки</span></button>
+        </nav>
+        <div class="phone-gesture"></div>
+      </div>
+    </div>
+  </div>
+  <div id="modalRoot"></div>
+</body>
+</html>
+

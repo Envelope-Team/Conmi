@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 
 public class RuleActivity extends Appearance {
     private WebView web;
+    private boolean nativeRules;
     private String selectedRoom;
     private boolean isOwner;
     private SharedPreferences pair;
@@ -21,7 +22,13 @@ public class RuleActivity extends Appearance {
         super.onCreate(state); pair=getSharedPreferences("taskChat",MODE_PRIVATE);
         selectedRoom=getIntent().getStringExtra("guestRoom");
         isOwner=selectedRoom==null&&!pair.getString("invite","").isEmpty();
+        String hostRoom=getIntent().getStringExtra("hostRoom");
+        if(hostRoom!=null){
+            if(!Dashboard.outgoing(this).contains(hostRoom)){finish();return;}
+            selectedRoom=hostRoom;isOwner=true;
+        }
         if(selectedRoom==null)selectedRoom=pair.getString("room","");
+        nativeRules=mountRules(this);if(nativeRules)return;
         web=new WebView(this);setContentView(web);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowContentAccess(false);
@@ -36,6 +43,8 @@ public class RuleActivity extends Appearance {
     private void startPause(){Intent service=new Intent(this,PauseNetwork.class);if(android.os.Build.VERSION.SDK_INT>=26)startForegroundService(service);else startService(service);}
     protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=7)return;if(result==RESULT_OK)startPause();else PauseNetwork.setWanted(this,false);/* пользователь отказал в разрешении VPN, значит после перезагрузки восстанавливать нечего */}
     public class Bridge {
+        @JavascriptInterface public String language(){return Strings.lang(RuleActivity.this);}
+        @JavascriptInterface public String dictionary(){return Strings.words(RuleActivity.this).toString();}
         // Запоминаем выбор пользователя: BootReceiver восстановит паузу после
         // перезагрузки, только если она была включена и не выключалась вручную.
         @JavascriptInterface public void pause(boolean enable){runOnUiThread(()->{PauseNetwork.setWanted(RuleActivity.this,enable);if(!enable){stopService(new Intent(RuleActivity.this,PauseNetwork.class));return;}Intent ask=android.net.VpnService.prepare(RuleActivity.this);if(ask==null)startPause();else startActivityForResult(ask,7);});}
@@ -65,14 +74,28 @@ public class RuleActivity extends Appearance {
                     if(code==200)try(BufferedReader br=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
                         StringBuilder buf=new StringBuilder();String line;while((line=br.readLine())!=null)buf.append(line);
                         JSONObject data=new JSONObject(buf.toString());
-                        if(!owner()){JSONObject rule=data.optJSONObject("rule");getSharedPreferences("budget",0).edit().putString("rule",rule==null?"{}":rule.toString()).apply();}
                         response=data.toString();
                     }
                 }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
-                String js="receive("+code+","+response+")";runOnUiThread(()->{if(!isDestroyed())web.evaluateJavascript(js,null);});
+                final int status=code;
+                final String payload=response;
+                runOnUiThread(()->{if(isDestroyed() || isFinishing())return;
+                    JSONObject data=Dashboard.object(payload);
+                    if(status==200 && data.has("rule")){
+                        JSONObject rule=data.optJSONObject("rule");
+                        String value=rule==null?"{}":rule.toString();
+                        if(owner() && Dashboard.outgoing(RuleActivity.this).contains(selectedRoom))
+                            Dashboard.contacts(RuleActivity.this).edit().putString("rule."+selectedRoom,value).apply();
+                        else if(!owner() && !selectedRoom.isEmpty() && selectedRoom.equals(pair.getString("guestRoom",
+                            pair.getString("invite","").isEmpty()?pair.getString("room",""):"")))
+                            getSharedPreferences("budget",0).edit().putString("rule",value).apply();
+                    }
+                    if(nativeRules)rulesReceived(status,payload);
+                    else web.evaluateJavascript("receive("+status+","+payload+")",null);
+                });
             });
         }
     }
-    protected void onDestroy(){web.removeJavascriptInterface("Phone");web.destroy();io.shutdownNow();super.onDestroy();}
+    protected void onDestroy(){if(web!=null){web.removeJavascriptInterface("Phone");web.destroy();}io.shutdownNow();super.onDestroy();}
 }
 

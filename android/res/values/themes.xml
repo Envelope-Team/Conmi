@@ -2,7 +2,21 @@
 <resources>
 
     <style name="Theme.KLETb" parent="android:Theme.Material.Light.NoActionBar" />
+<style name="TabWindow" parent="@style/Theme.KLETb">
+    <item name="android:windowDisablePreview">true</item>
+</style>
 <style name="Ice" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorBackground">#E3F2FE</item><item name="android:windowBackground">#E3F2FE</item><item name="android:colorAccent">#126AC5</item><item name="android:statusBarColor">#E3F2FE</item><item name="android:windowLightStatusBar">true</item></style>
-<style name="Plum" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorBackground">#F5EEE9</item><item name="android:windowBackground">#F5EEE9</item><item name="android:colorAccent">#7B3979</item><item name="android:statusBarColor">#F5EEE9</item><item name="android:windowLightStatusBar">true</item></style>
-<style name="Graphite" parent="android:Theme.Material.NoActionBar"><item name="android:colorBackground">#23262A</item><item name="android:windowBackground">#23262A</item><item name="android:colorAccent">#55E0F5</item><item name="android:statusBarColor">#23262A</item><item name="android:windowLightStatusBar">false</item></style>
+<style name="Plum" parent="android:Theme.Material.Light.NoActionBar"><item name="android:colorBackground">#FFF7FA</item><item name="android:windowBackground">#FFF7FA</item><item name="android:colorAccent">#AA4272</item><item name="android:statusBarColor">#FFF7FA</item><item name="android:windowLightStatusBar">true</item></style>
+<style name="Graphite" parent="android:Theme.Material.NoActionBar"><item name="android:colorBackground">#252C35</item><item name="android:windowBackground">#252C35</item><item name="android:colorAccent">#C2E3FA</item><item name="android:statusBarColor">#252C35</item><item name="android:windowLightStatusBar">false</item></style>
+<style name="Host" parent="android:Theme.Material.NoActionBar">
+    <item name="android:colorBackground">#1B1922</item><item name="android:windowBackground">#1B1922</item>
+    <item name="android:colorAccent">#DEA6E7</item><item name="android:statusBarColor">#1B1922</item>
+    <item name="android:navigationBarColor">#1B1922</item>
+</style>
+<style name="SettingsRow">
+    <item name="android:layout_width">match_parent</item><item name="android:layout_height">wrap_content</item>
+    <item name="android:layout_marginBottom">8dp</item><item name="android:minHeight">54dp</item>
+    <item name="android:gravity">start|center_vertical</item><item name="android:textAllCaps">false</item>
+    <item name="android:padding">16dp</item><item name="android:textColor">?android:attr/textColorPrimary</item>
+</style>
 </resources>

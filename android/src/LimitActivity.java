@@ -10,7 +10,7 @@ import java.util.Iterator;
 public class LimitActivity extends Appearance {
     WebView web;
     android.content.SharedPreferences prefs;
-    private boolean ready;
+    private boolean ready,nativeLimits;
     static boolean service(Context c){
         String enabled=Settings.Secure.getString(c.getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         ComponentName service=new ComponentName(c,LimitNotice.class);
@@ -27,6 +27,7 @@ public class LimitActivity extends Appearance {
     protected void onCreate(Bundle state){
         super.onCreate(state);prefs=getSharedPreferences("parental",0);
         if(locked(this)){android.widget.Toast.makeText(this,"Лимиты защищены до конца задания",1).show();finish();return;}
+        nativeLimits=mountLimits(this);if(nativeLimits)return;
         web=new WebView(this);setContentView(web);web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowContentAccess(false);web.getSettings().setBlockNetworkLoads(true);
         web.setWebViewClient(new WebViewClient(){
@@ -36,9 +37,11 @@ public class LimitActivity extends Appearance {
         web.addJavascriptInterface(new Bridge(),"Phone");web.loadUrl("file:///android_asset/limits.html");
     }
     void permissions(){if(ready)web.evaluateJavascript("permissions("+Budget.allowed(this)+","+service(this)+")",null);}
-    protected void onResume(){super.onResume();permissions();}
-    public void onBackPressed(){web.evaluateJavascript("back()",null);}
+    protected void onResume(){super.onResume();if(nativeLimits)limitsResumed();else permissions();}
+    public void onBackPressed(){if(nativeLimits || web==null)super.onBackPressed();else web.evaluateJavascript("back()",null);}
     public class Bridge {
+        @JavascriptInterface public String language(){return Strings.lang(LimitActivity.this);}
+        @JavascriptInterface public String dictionary(){return Strings.words(LimitActivity.this).toString();}
         @JavascriptInterface public String load()throws JSONException{
             return new JSONObject().put("theme",current(LimitActivity.this)).put("daily",AppPrefs.getLimitMin(LimitActivity.this))
                 .put("dailyOn",prefs.getBoolean("dailyOn",true)).put("apps",new JSONObject(prefs.getString("perApp","{}")))

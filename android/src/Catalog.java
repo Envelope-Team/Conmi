@@ -31,6 +31,9 @@ final class Catalog {
         return excluded;
     }
     static JSONArray scan(Context c,boolean icons)throws JSONException {
+        return scan(c,icons,false);
+    }
+    static JSONArray scan(Context c,boolean icons,boolean invitationCategories)throws JSONException {
         PackageManager pm=c.getPackageManager();
         Set<String> browsers=new HashSet<>();
         Intent web=new Intent(Intent.ACTION_VIEW,Uri.parse("https://example.org")).addCategory(Intent.CATEGORY_BROWSABLE);
@@ -47,6 +50,12 @@ final class Catalog {
                 if(a.category==ApplicationInfo.CATEGORY_GAME)group="Игры";
                 if(a.category==ApplicationInfo.CATEGORY_SOCIAL)group="Соцсети";
                 if(a.category==ApplicationInfo.CATEGORY_VIDEO)group="Видео";
+            }
+            if(invitationCategories){
+                if(java.util.Arrays.asList("com.amazon.mShop.android.shopping","com.ebay.mobile","com.alibaba.aliexpresshd",
+                        "ru.ozon.app.android","com.wildberries.ru","ru.beru.android").contains(id))group="Шопинг";
+                else if("Видео".equals(group) || android.os.Build.VERSION.SDK_INT>=26 &&
+                    (a.category==ApplicationInfo.CATEGORY_AUDIO || a.category==ApplicationInfo.CATEGORY_IMAGE))group="Медиа";
             }
             String name=r.loadLabel(pm).toString();
             JSONObject item=new JSONObject().put("id",id).put("name",name.substring(0,Math.min(100,name.length()))).put("group",group);

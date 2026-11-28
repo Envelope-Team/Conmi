@@ -12,3 +12,5 @@ conmi-build-*/
 .ssh/
 backup*/
 local.properties
+.gradle/
+.kotlin/

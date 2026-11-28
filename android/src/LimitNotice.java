@@ -39,13 +39,16 @@ public class LimitNotice extends AccessibilityService {
                         // перезагрузки сверки с сервером не было, TrustedClock даёт нижнюю
                         // оценку. Запускаем фоновую сверку, частоту ограничивает TrustedClock.
                         TrustedClock.syncAsync(this);
-                        getSharedPreferences("lastLimit",0).edit().putBoolean("group",notice.contains("общий лимит группы")).putString("text",notice).putLong("at",TrustedClock.now(this)).apply();
+                        getSharedPreferences("lastLimit",0).edit().putBoolean("group",notice.contains(Strings.get(this,"Общий лимит группы"))).putString("text",notice).putLong("at",TrustedClock.now(this)).apply();
                         Toast.makeText(this,notice,Toast.LENGTH_LONG).show();
                     }
                 }
                 main.removeCallbacks(check);main.postDelayed(check,pkg.equals(front)?5000:100);
             });
         });
+    }
+    private String usageLine(String key,long used,int minutes){
+        return Strings.get(this,key)+" · "+used/60000+" / "+minutes+" "+Strings.get(this,"мин");
     }
     private String reason(String pkg)throws JSONException{
         JSONObject r=new JSONObject(getSharedPreferences("budget",0).getString("rule","{}"));
@@ -54,20 +57,21 @@ public class LimitNotice extends AccessibilityService {
         final long now=TrustedClock.now(this);
         if("block".equals(r.optString("kind"))&&"accepted".equals(r.optString("state"))&&r.optLong("until")>now&&Budget.ids(r).contains(pkg)){
             String end=android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(r.optLong("until")));
-            return "совместная блокировка до "+end;
+            return String.format(Strings.get(this,"Блокировка до %s"),end);
         }
-        if(AppPrefs.isNightNow(this))return String.format(java.util.Locale.ROOT,"ночное расписание до %02d:00",AppPrefs.getNightTo(this));
+        if(AppPrefs.isNightNow(this))return String.format(Strings.get(this,"Время сна до %s"),String.format(java.util.Locale.ROOT,"%02d:00",AppPrefs.getNightTo(this)));
         UsageClock today=Budget.read(this,0);if(today==null)return null;
-        if("device".equals(r.optString("kind"))&&"accepted".equals(r.optString("state"))&&r.optLong("until")>now&&today.total>=r.optInt("minutes")*60000L)return "совместный дневной лимит телефона · до полуночи или окончания задания";
+        JSONObject device=RuleSet.find(r,"device");
+        if("device".equals(device.optString("kind"))&&"accepted".equals(r.optString("state"))&&r.optLong("until")>now&&today.total>=device.optInt("minutes")*60000L)return Strings.get(this,"Дневной лимит достигнут")+" · "+Strings.get(this,"До полуночи или окончания задания");
         SharedPreferences prefs=getSharedPreferences("parental",0);
-        if(prefs.getBoolean("dailyOn",true) && today.total>=AppPrefs.getLimitMin(this)*60000L)return "дневной лимит "+today.total/60000+" из "+AppPrefs.getLimitMin(this)+" мин · до 00:00";
+        if(prefs.getBoolean("dailyOn",true) && today.total>=AppPrefs.getLimitMin(this)*60000L)return usageLine("Дневной лимит",today.total,AppPrefs.getLimitMin(this))+" · 00:00";
         int minutes=new JSONObject(prefs.getString("perApp","{}")).optInt(pkg);
-        if(minutes>0 && today.app(pkg)>=minutes*60000L)return "личный лимит "+today.app(pkg)/60000+" из "+minutes+" мин · до 00:00";
+        if(minutes>0 && today.app(pkg)>=minutes*60000L)return usageLine("Личный лимит",today.app(pkg),minutes)+" · 00:00";
 
-        if("accepted".equals(r.optString("state")) && r.optLong("until")>now && Budget.ids(r).contains(pkg)
+        for(JSONObject item:RuleSet.items(r))if("apps".equals(item.optString("kind")) && "accepted".equals(item.optString("state")) && item.optLong("until")>now && Budget.ids(item).contains(pkg)
             ){
-            long used=Budget.used(this,r);
-            if(used>=Budget.minutes(this,r)*60000L)return "общий лимит группы "+used/60000+" из "+Budget.minutes(this,r)+" мин · до полуночи или окончания задания";
+            long used=Budget.used(this,item);
+            if(used>=Budget.minutes(this,item)*60000L)return usageLine("Общий лимит группы",used,Budget.minutes(this,item))+" · "+Strings.get(this,"До полуночи или окончания задания");
         }
         return null;
     }

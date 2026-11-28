@@ -11,7 +11,7 @@ $classes = "$work/classes"
 New-Item -ItemType Directory $classes,"$work/gen","$work/dex" | Out-Null
 Run "$BuildTools/aapt2.exe" @('compile','--dir','res','-o',"$work/res.zip")
 Run "$BuildTools/aapt2.exe" @('link','--rename-manifest-package','org.pleta.conmi.preview','-A','assets','-I',$AndroidJar,'--manifest','AndroidManifest.xml','--java',"$work/gen",'-o',"$work/raw.apk","$work/res.zip")
-$sources = (Get-ChildItem src,"$work/gen" -Recurse -Filter *.java).FullName
+$sources = (Get-ChildItem src,legacy,"$work/gen" -Recurse -Filter *.java).FullName
 [IO.Compression.ZipFile]::ExtractToDirectory($AndroidJar,"$work/platform")
 [IO.Compression.ZipFile]::ExtractToDirectory("$BuildTools/core-lambda-stubs.jar","$work/lambda")
 Run "$Jdk/bin/javac.exe" (@('-encoding','UTF-8','-source','8','-target','8','-bootclasspath',"$work/lambda;$work/platform",'-d',$classes) + $sources)

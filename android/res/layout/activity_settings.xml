@@ -1,8 +1,15 @@
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="?android:attr/colorBackground" android:fillViewport="true"><LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="top" android:padding="24dp"><TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp"  android:text="Настройки"  android:textSize="26sp" android:textColor="?android:attr/textColorPrimary" />
-<Button android:backgroundTint="?android:attr/colorAccent" android:textColor="?android:attr/colorBackground" android:id="@+id/appearance" android:text="Оформление" android:textAllCaps="false" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp"/>
-<Button android:backgroundTint="?android:attr/colorAccent" android:textColor="?android:attr/colorBackground" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:id="@+id/btnLimit" android:text="Разрешения Android"   android:textAllCaps="false"/>
-
-
-<Button android:backgroundTint="?android:attr/colorAccent" android:textColor="?android:attr/colorBackground" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:id="@+id/btnProtection" android:text="PIN для настроек"   android:textAllCaps="false"/>
-<Button android:backgroundTint="?android:attr/colorAccent" android:textColor="?android:attr/colorBackground" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:id="@+id/btnLock" android:text="Закрыть настройки по PIN"   android:textAllCaps="false"/>
-<Button android:backgroundTint="?android:attr/colorAccent" android:textColor="?android:attr/colorBackground" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp" android:id="@+id/btnBack" android:text="Назад"   android:textAllCaps="false"/></LinearLayout></ScrollView>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:background="?android:attr/colorBackground">
+    <LinearLayout android:id="@+id/settingsRows" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginBottom="18dp" android:id="@+id/settingsTitle" android:text="Настройки" android:textStyle="bold"
+            android:textSize="26sp" android:textColor="?android:attr/textColorPrimary"/>
+        <Button android:id="@+id/dashboardRole" style="@style/SettingsRow" android:text="Моя роль"/>
+        <Button android:id="@+id/appearance" style="@style/SettingsRow" android:text="Оформление"/>
+        <Button android:id="@+id/language" style="@style/SettingsRow" android:text="Язык"/>
+        <Button android:id="@+id/btnLimit" style="@style/SettingsRow" android:text="Разрешения Android"/>
+        <Button android:id="@+id/help" style="@style/SettingsRow" android:text="Помощь"/>
+    </LinearLayout>
+</ScrollView>

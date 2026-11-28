@@ -72,6 +72,27 @@ const timed=id(), pin=id();
 await post('/'+timed+'/create',owner,{...create,invite:pin,plan:{...template.plan,kind:'block'}});
 const block=(await post('/'+timed+'/accept',guest,{...terms,invite:pin})).rule;
 assert.equal(block.kind,'block');assert.equal(block.until-block.since,45*60000);
+{
+  const multi=id(), key=id(), host=id(), peer=id(), path='/'+multi+'/';
+  const parts=[{kind:'apps',group:'Игры',minutes:30},{kind:'apps',group:'Медиа',minutes:45},
+    {kind:'device',minutes:120},{kind:'night',start:'23:00',end:'07:00'},{kind:'connect'}];
+  const plan={kind:'bundle',version:1,days:7,items:parts};
+  const apps=[{id:'qa.game',name:'Game',group:'Игры'},{id:'qa.media',name:'Media',group:'Медиа'}];
+  await post(path+'create',host,{...template,invite:key,plan:{...plan,items:[parts[0],parts[0]]}},400);
+  await post(path+'create',host,{...template,invite:key,plan});
+  assert.deepEqual((await post(path+'preview',key,{})).plan,plan);
+  const consent={invite:key,confirmPlan:true,apps};
+  await post(path+'accept',peer,consent,409);
+  await post(path+'accept',peer,{...consent,bundleVersion:1,confirmPlan:false},409);
+  await post(path+'accept',peer,{...consent,bundleVersion:1,apps:apps.slice(0,1)},400);
+  assert.equal((await post(path+'read',host,{})).rule,null);
+  const accepted=await post(path+'accept',peer,{...consent,bundleVersion:1});
+  assert.deepEqual(accepted.rule.items.map(x=>x.kind),['apps','apps','device','night']);
+  assert.deepEqual(accepted.rule.items[1].apps,[apps[1]]);
+  assert.equal(accepted.rule.items[2].until-accepted.rule.since,7*86400000);
+  assert.deepEqual((await post(path+'read',host,{})).rule,accepted.rule);
+  assert.deepEqual((await post(path+'accept',peer,{...consent,bundleVersion:1})).rule,accepted.rule);
+}
 const connected=id(), pass=id();
 await post('/'+connected+'/create',owner,{...template,invite:pass,plan:{kind:'connect',days:1}});
 assert.equal((await post('/'+connected+'/accept',guest,{invite:pass,confirmPlan:true})).rule,null);

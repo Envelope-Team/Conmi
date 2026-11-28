@@ -1,4 +1,5 @@
-import {rules} from './rules.mjs';
+
+import {rules, validBundle, acceptBundle} from './rules.mjs';
 import {randomBytes, randomUUID} from 'node:crypto';
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
@@ -60,6 +61,7 @@ function issue(id){
 }
 const groups=['Мессенджеры','Соцсети','Видео','Игры','Браузеры','Другие'];
 function validPlan(p){
+  if(p?.kind==='bundle')return validBundle(p);
   if(!p || !Number.isInteger(p.days)||p.days<1||p.days>30)return false;
   if(['apps','block'].includes(p.kind))return groups.includes(p.group)&&Number.isInteger(p.minutes)&&p.minutes>=15&&p.minutes<=840&&p.minutes%15===0;
   if(p.kind==='device')return Number.isInteger(p.minutes)&&p.minutes>=15&&p.minutes<=840&&p.minutes%15===0;
@@ -228,6 +230,12 @@ function handle(id,action,token,body,reply,client){
     if(r.plan){
       if(body.confirmPlan!==true)return reply({error:'upgrade'},409);
       const p=r.plan, now=Date.now();
+      if(p.kind==='bundle'){
+        if(body.bundleVersion!==1)return reply({error:'upgrade'},409);
+        const bundle=acceptBundle(p,body,r.task,now);
+        if(!bundle)return reply({},400);
+        if(bundle.items.length)r.rule=bundle;
+      }else{
       const duration=p.kind==='block'?p.minutes*60000:p.days*86400000;
       const rule={kind:p.kind,days:p.days,id:randomUUID(),note:r.task,state:'accepted',since:now,until:now+duration};
       if(['night','internet'].includes(p.kind))Object.assign(rule,{start:p.start,end:p.end});
@@ -239,6 +247,7 @@ function handle(id,action,token,body,reply,client){
       }
       if(p.kind==='device')rule.minutes=p.minutes;
       if(p.kind!=='connect')r.rule=rule;
+      }
       if(r.attachment)r.messages.push({id,owner:true,text:r.task,attachment:r.attachment});
     }
     r.guestName=String(body.name||'').trim().slice(0,50);
