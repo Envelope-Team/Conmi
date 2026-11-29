@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
         contacts.registerOnSharedPreferenceChangeListener(listener)
         onDispose{contacts.unregisterOnSharedPreferenceChangeListener(listener)}
     }
-    Page(word("Чат")){
+    Page(word(if(a.invitationDirectory()) "Другие приглашения" else "Чат")){
         Action(word("Создать приглашение"),Dashboard.outgoing(a).size<Dashboard.CAPACITY){a.compose()}
         if(rooms.isEmpty())Tile{Text(word("Здесь появятся ваши приглашения и люди, с которыми вы общаетесь."))}
         for(id in rooms){
@@ -26,7 +26,9 @@ import androidx.compose.ui.Modifier
                 else->"Ожидает принятия"
             }}
             Tile(Modifier.fillMaxWidth()){
-                Text(name,style=MaterialTheme.typography.titleMedium)
+                val title=remember(id,revision){contacts.getString("invitationTitle."+id,"").orEmpty()}
+                Text(title.ifBlank { name },style=MaterialTheme.typography.titleMedium)
+                if(title.isNotEmpty() && status=="Перейти в чат")Text(name)
                 Action(word(status)){a.openRoom(id)}
                 val note=remember(id,revision){contacts.getString("note."+id,"").orEmpty()}
                 if(note.isNotEmpty())Text(note)
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
     var code by rememberSaveable(initialCode){mutableStateOf(initialCode)}
     var name by rememberSaveable{mutableStateOf(initialName)}
     Page(word("Подключиться по коду")){
+        Text(word("Введите код от управляющего, чтобы посмотреть приглашение. Вы сами решаете, принять условия или отклонить их."))
         Tile(Modifier.fillMaxWidth()){
             OutlinedTextField(value=code,onValueChange={code=it},label={Text(word("Код CN-… или старая ссылка"))},modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=name,onValueChange={name=it},label={Text(word("Ваше имя для автора (по желанию)"))},modifier=Modifier.fillMaxWidth(),singleLine=true)

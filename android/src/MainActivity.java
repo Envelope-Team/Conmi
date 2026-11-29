@@ -178,6 +178,7 @@ public class MainActivity extends Appearance {
         for(String id:Dashboard.outgoing(this)){
             JSONObject m=new JSONObject();
             m.put("id",id).put("name",contacts.getString("name."+id,tr("Участник")+" · "+id.substring(0,Math.min(4,id.length()))));
+            m.put("invitationTitle",contacts.getString("invitationTitle."+id,""));
             m.put("accepted",contacts.getBoolean("accepted."+id,false));
             m.put("known",contacts.contains("rule."+id));
             JSONObject rule=Dashboard.object(contacts.getString("rule."+id,"{}"));

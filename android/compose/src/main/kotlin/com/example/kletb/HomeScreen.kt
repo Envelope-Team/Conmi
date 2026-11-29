@@ -24,7 +24,7 @@ private fun date(value:Long)=DateFormat.getDateInstance().format(Date(value))
     Page("Conmi ♡") {
         Text(word("Как вы будете пользоваться Conmi?"),style=MaterialTheme.typography.headlineMedium)
         for((id,title,caption) in listOf(Triple("host","Я управляю","Предлагаю правила и управляю ограничениями"),
-            Triple("participant","Я участник","Принимаю правила и слежу за своим временем"))) {
+            Triple("participant","Я участник","Принимаю правила или устанавливаю их для себя"))) {
             Entry(word(title),if(id=="host")Icons.Outlined.Settings else Icons.Outlined.Person,word(caption)){onSelect(id)}
         }
     }
@@ -49,7 +49,7 @@ private fun date(value:Long)=DateFormat.getDateInstance().format(Date(value))
                     "requests"->{
                         val pending=members.filterNot{it.optBoolean("accepted")}
                         if(pending.isEmpty())Tile{Text(word("Открытых приглашений пока нет."))}
-                        pending.forEach{person->Action(person.optString("name")){bridge.member(person.optString("id"),"chat")}}
+                        pending.forEach{person->Action(person.optString("invitationTitle").ifBlank { person.optString("name") }){bridge.member(person.optString("id"),"chat")}}
                         TextButton(onClick={a.startActivity(Intent(a,DemoActivity::class.java))}){Text(word("Попробовать демо входящих заявок"))}
                     }
                     "profile"->if(member!=null){

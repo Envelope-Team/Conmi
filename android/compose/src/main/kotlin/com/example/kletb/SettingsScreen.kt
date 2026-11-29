@@ -40,13 +40,11 @@ import androidx.compose.ui.Modifier
                         }
                 }
                 "Оформление"->{
-                    val names=listOf("По роли","Светлая","Мягкая","Тёмная")
-                    listOf("","ice","light","graphite").forEachIndexed{i,id->
-                        val selected=if(id.isEmpty())!pref.contains("theme") else pref.contains("theme") && Appearance.current(a)==id
+                    val names=listOf("Светлая","Мягкая","Тёмная")
+                    listOf("ice","light","graphite").forEachIndexed{i,id->
+                        val selected=Appearance.current(a)==id
                         Action((if(selected)"✓  " else "")+word(names[i])){
-                            val editor=pref.edit()
-                            if(id.isEmpty())editor.remove("theme") else editor.putString("theme",id)
-                            editor.apply();a.recreate()
+                            pref.edit().putString("theme",id).apply();a.recreate()
                         }
                     }
                 }

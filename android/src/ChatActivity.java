@@ -198,18 +198,26 @@ public class ChatActivity extends Appearance {
         status.setText(message);
         Toast.makeText(this,message,Toast.LENGTH_LONG).show();
     }
-    private void home(){
+    private boolean returnToInvitations;
+    boolean invitationDirectory(){return "invitations".equals(screen);}
+    void showInvitations(){
+        if(busy){feedback(tr("Дождитесь ответа сервера"));return;}
+        home(true);
+    }
+    private void home(){home(false);}
+    private void home(boolean invitationsOnly){
         if("participant".equals(Dashboard.role(this)) && pref("joining").isEmpty()){
             String guest=pref("guestRoom");
             if(guest.isEmpty())acceptForm("");else openRoom(guest);
             return;
         }
-        screen="hub";
+        returnToInvitations=false;
+        screen=invitationsOnly?"invitations":"hub";
         if(nativeNavigation() && pref("joining").isEmpty()){
             handler.removeCallbacks(poll);afterRead=null;status=new TextView(this);
             taskDraft=null;createButton=null;
             java.util.List<String> rooms=new java.util.ArrayList<>();
-            for(String key:contacts.getAll().keySet())if(key.startsWith("invite."))rooms.add(key.substring(7));
+            for(String key:contacts.getAll().keySet())if(key.startsWith("invite.") && (!invitationsOnly || !contacts.getString(key,"").isEmpty()))rooms.add(key.substring(7));
             rooms.sort((x,y)->display(x).compareToIgnoreCase(display(y)));
             mountRooms(this,rooms);
             final int generation=++directoryGeneration;
@@ -253,7 +261,7 @@ public class ChatActivity extends Appearance {
             try(BufferedReader reader=new BufferedReader(new InputStreamReader(conn.getInputStream(),"UTF-8"))){
                 JSONObject data=new JSONObject(reader.readLine());
                 runOnUiThread(()->{
-                    if(isDestroyed()||!screen.equals("hub")||generation!=directoryGeneration)return;
+                    if(isDestroyed()||(!screen.equals("hub")&&!invitationDirectory())||generation!=directoryGeneration)return;
                     String name=data.optString("name");if(!name.isEmpty())remember("name.",id,name);
                     boolean accepted=data.optBoolean("accepted");
                     contacts.edit().putBoolean("accepted."+id,accepted).putBoolean("closed."+id,data.optBoolean("declined")).apply();
@@ -268,7 +276,7 @@ public class ChatActivity extends Appearance {
         new AlertDialog.Builder(this).setTitle("Заметка · "+display(id)).setView(edit).setNegativeButton(tr("Отмена"),null)
             .setPositiveButton(tr("Сохранить"),(d,w)->{remember("note.",id,edit.getText().toString().trim());home();}).show();
     }
-    void openRoom(String id){selectRoom(id);conversation();startPolling();}
+    void openRoom(String id){returnToInvitations=invitationDirectory();selectRoom(id);conversation();startPolling();}
     private Spinner choices(String... items){
         Spinner spinner=new Spinner(this);
         LinearLayout.LayoutParams spacing=new LinearLayout.LayoutParams(-1,-2);spacing.setMargins(0,dp(4),0,dp(12));spinner.setLayoutParams(spacing);
@@ -284,15 +292,19 @@ public class ChatActivity extends Appearance {
     private TextView dayLabel;private Spinner daySpinner;
     private int taskType(Spinner kind,Spinner strategy){int i=kind.getSelectedItemPosition();return i==4?5:i==0&&strategy.getSelectedItemPosition()==1?4:i;}
     private void submitInvitation(JSONObject data,String name,String note)throws JSONException{
+        submitInvitation(data,name,note,"");
+    }
+    private void submitInvitation(JSONObject data,String name,String note,String title)throws JSONException{
             String signature=data.toString();
             boolean retry=signature.equals(pref("pendingSignature"));
             room=retry?pref("pendingRoom"):random();invite=retry?pref("pendingInvite"):random();
             prefs.edit().putString("authorDraft",name).putString("taskDraft",note).putString("pendingSignature",signature)
-                .putString("pendingRoom",room).putString("pendingInvite",invite).apply();
+                .putString("invitationTitleDraft",title).putString("pendingRoom",room).putString("pendingInvite",invite).apply();
             data.put("invite",invite);
             call("create",data,token,r->{
                 if(r.optString("code").isEmpty()){feedback("Обновите сервер Conmi до 0.7 и повторите.");return;}
-                prefs.edit().remove("createFile").apply();remember("code.",room,r.optString("code"));saveRoom();
+                if(!title.isEmpty())remember("invitationTitle.",room,title);
+                prefs.edit().remove("invitationTitleDraft").remove("createFile").apply();remember("code.",room,r.optString("code"));saveRoom();
             });
     }
     private CheckBox checkbox(String key){
@@ -305,13 +317,15 @@ public class ChatActivity extends Appearance {
     }
     boolean inConversation(){return "chat".equals(screen);}
     private boolean nativeHistory;
-    void createFromCompose(String name,String note,JSONObject plan) {
+    void createFromCompose(String title,String name,String note,JSONObject plan,String attachment) {
         if(busy){feedback(tr("Дождитесь ответа сервера"));return;}
         if(!"host".equals(Dashboard.role(this)) || Dashboard.outgoing(this).size()>=Dashboard.CAPACITY){feedback(tr("Все места заняты"));return;}
         if(name.trim().isEmpty()||name.length()>50||note.length()>500){feedback(tr("Проверьте имя и комментарий"));return;}
         try {
             JSONObject data=json("text",note.isEmpty()?tr("Приглашение"):note,"author",name);
-            data.put("plan",plan);submitInvitation(data,name,note);
+            data.put("plan",plan);
+            if(!attachment.isEmpty())data.put("localFile",attachment);
+            submitInvitation(data,name,note,title);
         } catch(JSONException ex){feedback(tr("Не удалось подготовить задание"));}
     }
     void compose(){
@@ -578,6 +592,7 @@ public class ChatActivity extends Appearance {
     @Override public void onBackPressed(){
         if(busy&&!screen.equals("chat")){feedback("Запрос выполняется…");return;}
         if(screen.equals("chat")&&settingsOpen){options.performClick();return;}
+        if(screen.equals("chat") && returnToInvitations){home(true);return;}
         if(screen.equals("hub") || !"host".equals(Dashboard.role(this)))super.onBackPressed();else home();
     }
     private Button ask,yes,no;
@@ -623,7 +638,7 @@ public class ChatActivity extends Appearance {
         int visibility=accepted&&!settingsOpen?0:8;if(thread.getVisibility()!=visibility)thread.setVisibility(visibility);
         if(composer.getVisibility()!=visibility)composer.setVisibility(visibility);
         settingsScroll.setVisibility(settingsOpen?0:8);
-        header.setText(settingsOpen?tr("Настройки чата"):waiting?tr("Приглашение"):display(room));
+        header.setText(settingsOpen?tr("Настройки чата"):waiting?contacts.getString("invitationTitle."+room,tr("Приглашение")):display(room));
         options.setVisibility(waiting&&!settingsOpen?8:0);options.setText(settingsOpen?"×":waiting && nativeNavigation()?"":"⋮");options.setContentDescription(settingsOpen?"Закрыть настройки":"Настройки чата");
     }
     private void conversation(){
@@ -709,7 +724,7 @@ public class ChatActivity extends Appearance {
                     PauseNetwork.setWanted(this,false);
                     stopService(new Intent(this,PauseNetwork.class));prefs.edit().remove("guestRoom").apply();
                 }
-                contacts.edit().remove("invite."+room).remove("name."+room).remove("note."+room).remove("accepted."+room).remove("code."+room).apply();
+                contacts.edit().remove("invite."+room).remove("name."+room).remove("note."+room).remove("invitationTitle."+room).remove("accepted."+room).remove("code."+room).apply();
                 prefs.edit().remove("room").remove("invite").remove("draftText"+room).remove("draftId"+room).apply();home();
             })).show());
         section=page;
