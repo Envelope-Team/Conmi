@@ -65,7 +65,8 @@ import org.json.JSONObject
                 }
             }
             Tile(Modifier.fillMaxWidth()){
-                Text(word("Приложения"),style=MaterialTheme.typography.titleLarge)
+                Text(word("Лимит приложений"),style=MaterialTheme.typography.titleLarge)
+                Text(word("Выберите приложения и укажите, сколько времени в день можно проводить в каждом."))
                 chosen.keys().asSequence().filter{chosen.optInt(it)>0}.toList().forEach{id->
                     Text(catalog?.find{it.first==id}?.second?:id)
                     NumberChoice("Дневной лимит",chosen.getInt(id),options,"мин"){change(id,it)}

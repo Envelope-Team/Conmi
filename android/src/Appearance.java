@@ -11,8 +11,14 @@ class Appearance extends UiActivity {
     static final String[] keys = {"ice","graphite","light"};
     static final String[] names = {"Ледяная","Графитовая","Светлая"};
     static String current(Context c){
-        String theme=c.getSharedPreferences("appearance",0).getString("theme","host".equals(Dashboard.role(c))?"graphite":"ice");
-        return "plum".equals(theme)?"light":theme;
+        android.content.SharedPreferences prefs=c.getSharedPreferences("appearance",0);
+        String theme=prefs.getString("theme",null);
+        if ("ice".equals(theme) || "light".equals(theme) || "graphite".equals(theme)) return theme;
+        // Preserve the visible palette once for installations that followed the role.
+        String selected="plum".equals(theme) ? "light"
+            : "host".equals(theme) || "host".equals(Dashboard.role(c)) ? "graphite" : "ice";
+        prefs.edit().putString("theme",selected).apply();
+        return selected;
     }
     String tr(String key){return Strings.get(this,key);}
     @Override protected void attachBaseContext(Context base){
