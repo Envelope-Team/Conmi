@@ -124,6 +124,8 @@ public class ChatActivity extends Appearance {
         }else if(host && id!=null && Dashboard.outgoing(this).contains(id)){
             openRoom(id);
             if("edit".equals(action))startActivity(new Intent(this,RuleActivity.class).putExtra("hostRoom",id));
+        }else if(host && "invitations".equals(action)){
+            showInvitations();
         }else if(host && "invite".equals(action)){
             if(Dashboard.outgoing(this).size()>=Dashboard.CAPACITY)home();
             compose();

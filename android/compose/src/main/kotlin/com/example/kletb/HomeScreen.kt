@@ -73,7 +73,7 @@ private fun date(value:Long)=DateFormat.getDateInstance().format(Date(value))
                         }
                         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
                             Column(Modifier.weight(1f)){Action(word("Заявки")+" · "+(members.size-accepted.size)){page="requests"}}
-                            Column(Modifier.weight(1f)){Action(word("Код набора"),members.size<Dashboard.CAPACITY){bridge.open("invite")}}
+                            Column(Modifier.weight(1f)){Action(word("Мои коды")){bridge.open("invitations")}}
                         }
                         Text(word("Мои участники"),style=MaterialTheme.typography.titleLarge)
                         if(accepted.isEmpty())Tile(Modifier.fillMaxWidth()){

@@ -241,7 +241,7 @@ public class MainActivity extends Appearance {
         @JavascriptInterface public void open(String action) {
             runOnUiThread(() -> {
                 switch (action) {
-                    case "invite":case "join":
+                    case "invitations":case "invite":case "join":
                         startActivity(new Intent(MainActivity.this,ChatActivity.class).putExtra("dashboardAction",action));break;
                     case "access":startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));break;
                     case "chat": startActivity(new Intent(MainActivity.this,ChatActivity.class).putExtra("openChat",true));break;
