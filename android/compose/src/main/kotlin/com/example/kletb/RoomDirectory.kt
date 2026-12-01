@@ -60,6 +60,18 @@ import androidx.compose.ui.unit.dp
                                         menuOpen=false
                                         a.note(id)
                                     })
+                                    if(contacts.getBoolean("closed."+id,false) &&
+                                       !contacts.getBoolean("accepted."+id,false)){
+                                        DropdownMenuItem(text={Text(word("Удалить из списка"))},onClick={
+                                            menuOpen=false
+                                            a.deleteDeclinedInvitation(id)
+                                        })
+                                    }else if(hasCode){
+                                        DropdownMenuItem(text={Text(word("Отменить приглашение"))},onClick={
+                                            menuOpen=false
+                                            a.revokeInvitation(id)
+                                        })
+                                    }
                                 }
                             }
                         }

@@ -220,6 +220,12 @@ function handle(id,action,token,body,reply,client){
   }
   if(!r)return reply({},404);
   if(action==='preview' && !r.guest && r.invite && token===r.invite)return reply(preview(r));
+  if(action==='revoke'){
+    if(token!==r.owner)return reply({},403);
+    if(!r.invite || r.guest || r.declined)return reply({},409);
+    removeRoom(id);
+    return reply({revoked:true});
+  }
   if(action==='decline'){
     if(!r.invite || token!==r.invite || r.guest)return reply({},403);
     dropRoomMedia(id);delete r.attachment;delete r.invite;r.declined=true;store(id,r);
@@ -308,7 +314,7 @@ function handle(id,action,token,body,reply,client){
 // запрещает выполнять в нём что-либо и встраивать его во фреймы.
 const SECURITY_HEADERS={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",'Referrer-Policy':'no-referrer'};
-const ACTIONS=['create','media','preview','accept','decline','meta','rename','read','send','catalog','propose','decide','extraAsk','extraDecide','extraAck'];
+const ACTIONS=['create','revoke','media','preview','accept','decline','meta','rename','read','send','catalog','propose','decide','extraAsk','extraDecide','extraAck'];
 const server=http.createServer(async(req,res)=>{
   const reply=(obj,status=200,extra={})=>{if(res.headersSent)return;res.writeHead(status,{...SECURITY_HEADERS,...extra});res.end(JSON.stringify(obj));};
   if(req.method==='GET' && req.url==='/healthz')return reply({service:'conmi-chat',version:'0.8'});
