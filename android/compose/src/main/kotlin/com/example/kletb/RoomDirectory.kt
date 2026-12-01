@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
             val title=remember(id,revision){contacts.getString("invitationTitle."+id,"").orEmpty()}
             val note=remember(id,revision){contacts.getString("note."+id,"").orEmpty()}
             if(a.invitationDirectory()){
+                val hasCode=remember(id,revision){a.pendingInvitationCode(id).isNotEmpty()}
                 var menuOpen by remember(id){mutableStateOf(false)}
                 Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,shadowElevation=1.dp){
                     Column(Modifier.padding(horizontal=12.dp,vertical=6.dp)){
@@ -42,9 +43,19 @@ import androidx.compose.ui.unit.dp
                             }
                             Box{
                                 IconButton(onClick={menuOpen=true}){
-                                    Icon(Icons.Outlined.MoreVert,contentDescription=word("Заметка"))
+                                    Icon(Icons.Outlined.MoreVert,contentDescription=word("Действия"))
                                 }
                                 DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false}){
+                                    if(hasCode){
+                                        DropdownMenuItem(text={Text(word("Скопировать код"))},onClick={
+                                            menuOpen=false
+                                            a.copyInvitationCode(id)
+                                        })
+                                        DropdownMenuItem(text={Text(word("Поделиться"))},onClick={
+                                            menuOpen=false
+                                            a.shareInvitationCode(id)
+                                        })
+                                    }
                                     DropdownMenuItem(text={Text(word("Заметка"))},onClick={
                                         menuOpen=false
                                         a.note(id)
