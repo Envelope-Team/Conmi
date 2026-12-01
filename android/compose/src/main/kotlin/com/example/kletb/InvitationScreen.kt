@@ -55,13 +55,13 @@ import java.util.Locale
 @Composable
 private fun FieldCard(label: String, value: String, hint: String, icon: ImageVector,
                       invalid: Boolean = false, change: (String) -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 12.dp))
+    Surface(modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp)) }
             Column(Modifier.weight(1f)) {
                 OutlinedTextField(value, change, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text(word(label)) }, isError = invalid, shape = MaterialTheme.shapes.medium)
-                Text(word(hint), Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall)
+                    label = { Text(word(label)) }, isError = invalid, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                Text(word(hint), Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -71,13 +71,13 @@ private fun FieldCard(label: String, value: String, hint: String, icon: ImageVec
 private fun RuleCard(title: String, hint: String, icon: ImageVector, checked: Boolean,
                      enabled: Boolean = true, useSwitch: Boolean = false, change: (Boolean) -> Unit,
                      settings: @Composable ColumnScope.() -> Unit = {}) {
-    Surface(shape = MaterialTheme.shapes.large) {
+    Surface(modifier = Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled,
                 role = if (useSwitch) Role.Switch else Role.Checkbox, onValueChange = change)
-                .heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                .heightIn(min = 88.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { Icon(icon, null, tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, modifier = Modifier.size(24.dp)) }
                 Column(Modifier.weight(1f)) {
                     Text(word(title), style = MaterialTheme.typography.titleSmall)
                     if (hint.isNotEmpty()) Text(word(hint), style = MaterialTheme.typography.bodySmall)
@@ -85,7 +85,7 @@ private fun RuleCard(title: String, hint: String, icon: ImageVector, checked: Bo
                 if (useSwitch) Switch(checked, onCheckedChange = null, enabled = enabled)
                 else Checkbox(checked, onCheckedChange = null, enabled = enabled)
             }
-            if (checked) Column(Modifier.padding(start = 16.dp, end = 12.dp, bottom = 10.dp),
+            if (checked) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp), content = settings)
         }
     }
