@@ -124,6 +124,8 @@ public class ChatActivity extends Appearance {
         }else if(host && id!=null && Dashboard.outgoing(this).contains(id)){
             openRoom(id);
             if("edit".equals(action))startActivity(new Intent(this,RuleActivity.class).putExtra("hostRoom",id));
+        }else if(host && "invitations".equals(action)){
+            showInvitations();
         }else if(host && "invite".equals(action)){
             if(Dashboard.outgoing(this).size()>=Dashboard.CAPACITY)home();
             compose();
@@ -269,6 +271,26 @@ public class ChatActivity extends Appearance {
                 });
             }
         }catch(Exception ignored){}finally{if(conn!=null)conn.disconnect();}
+    }
+    String pendingInvitationCode(String id){
+        if(contacts.getBoolean("accepted."+id,false) || contacts.getBoolean("closed."+id,false))return "";
+        return contacts.getString("code."+id,"").trim();
+    }
+    void copyInvitationCode(String id){
+        String code=pendingInvitationCode(id);
+        if(!code.isEmpty())copyCode(code);
+    }
+    void shareInvitationCode(String id){
+        String code=pendingInvitationCode(id);
+        if(!code.isEmpty())shareCode(code);
+    }
+    private void copyCode(CharSequence code){
+        ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Conmi",code));
+        Toast.makeText(this,tr("Код скопирован"),Toast.LENGTH_SHORT).show();
+    }
+    private void shareCode(String code){
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT,code),"Отправить код"));
     }
     void note(String id){
         EditText edit=new EditText(this);edit.setHint("Видна только вам");edit.setText(contact("note.",id));
@@ -659,12 +681,9 @@ public class ChatActivity extends Appearance {
             label("Отправьте код участнику. Во вкладке «Чат» он сможет ввести код и посмотреть условия.");
             TextView codeText=label(contact("code.",room).isEmpty()?room+"/"+invite:contact("code.",room));
             codeText.setGravity(17);codeText.setPadding(0,dp(20),0,dp(20));codeText.setTextSize(21);codeText.setTextIsSelectable(true);codeText.setTag("code");
-            button(tr("Отправить код"),()->startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT,codeText.getText().toString()),"Отправить код"))).setTag("share");
-            Button copy=button(tr("Скопировать"),()->{
-                ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Conmi",codeText.getText()));
-                Toast.makeText(this,tr("Код скопирован"),Toast.LENGTH_SHORT).show();
-            });copy.setBackgroundColor(0);copy.setTextColor(tone("#165DA8","#AC4676","#BEDDF7"));copy.setTag("copy");
+            button(tr("Отправить код"),()->shareCode(codeText.getText().toString())).setTag("share");
+            Button copy=button(tr("Скопировать"),()->copyCode(codeText.getText()));
+            copy.setBackgroundColor(0);copy.setTextColor(tone("#165DA8","#AC4676","#BEDDF7"));copy.setTag("copy");
         }
         thread=column();page.addView(thread,new LinearLayout.LayoutParams(-1,0,1));
         android.view.View history=messageList(this);nativeHistory=history!=null;

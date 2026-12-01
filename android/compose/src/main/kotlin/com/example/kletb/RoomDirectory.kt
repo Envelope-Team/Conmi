@@ -5,7 +5,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
 @Composable internal fun RoomDirectory(a:ChatActivity,rooms:List<String>){
     val contacts=Dashboard.contacts(a)
@@ -15,7 +19,7 @@ import androidx.compose.ui.Modifier
         contacts.registerOnSharedPreferenceChangeListener(listener)
         onDispose{contacts.unregisterOnSharedPreferenceChangeListener(listener)}
     }
-    Page(word(if(a.invitationDirectory()) "Другие приглашения" else "Чат")){
+    Page(word(if(a.invitationDirectory()) "Мои коды" else "Чат")){
         Action(word("Создать приглашение"),Dashboard.outgoing(a).size<Dashboard.CAPACITY){a.compose()}
         if(rooms.isEmpty())Tile{Text(word("Здесь появятся ваши приглашения и люди, с которыми вы общаетесь."))}
         for(id in rooms){
@@ -25,12 +29,51 @@ import androidx.compose.ui.Modifier
                 contacts.getBoolean("accepted."+id,false)->"Перейти в чат"
                 else->"Ожидает принятия"
             }}
-            Tile(Modifier.fillMaxWidth()){
-                val title=remember(id,revision){contacts.getString("invitationTitle."+id,"").orEmpty()}
+            val title=remember(id,revision){contacts.getString("invitationTitle."+id,"").orEmpty()}
+            val note=remember(id,revision){contacts.getString("note."+id,"").orEmpty()}
+            if(a.invitationDirectory()){
+                val hasCode=remember(id,revision){a.pendingInvitationCode(id).isNotEmpty()}
+                var menuOpen by remember(id){mutableStateOf(false)}
+                Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,shadowElevation=1.dp){
+                    Column(Modifier.padding(horizontal=12.dp,vertical=6.dp)){
+                        Row(verticalAlignment=Alignment.CenterVertically){
+                            Column(Modifier.weight(1f)){
+                                Text(title.ifBlank { name },style=MaterialTheme.typography.titleMedium)
+                                Text(word(status),style=MaterialTheme.typography.bodySmall)
+                            }
+                            Box{
+                                IconButton(onClick={menuOpen=true}){
+                                    Icon(Icons.Outlined.MoreVert,contentDescription=word("Действия"))
+                                }
+                                DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false}){
+                                    if(hasCode){
+                                        DropdownMenuItem(text={Text(word("Скопировать код"))},onClick={
+                                            menuOpen=false
+                                            a.copyInvitationCode(id)
+                                        })
+                                        DropdownMenuItem(text={Text(word("Поделиться"))},onClick={
+                                            menuOpen=false
+                                            a.shareInvitationCode(id)
+                                        })
+                                    }
+                                    DropdownMenuItem(text={Text(word("Заметка"))},onClick={
+                                        menuOpen=false
+                                        a.note(id)
+                                    })
+                                }
+                            }
+                        }
+                        if(title.isNotEmpty() && status=="Перейти в чат")Text(name)
+                        if(note.isNotEmpty())Text(note,style=MaterialTheme.typography.bodyMedium)
+                        FilledTonalButton(onClick={a.openRoom(id)},modifier=Modifier.align(Alignment.End)){
+                            Text(word("Открыть"))
+                        }
+                    }
+                }
+            }else Tile(Modifier.fillMaxWidth()){
                 Text(title.ifBlank { name },style=MaterialTheme.typography.titleMedium)
                 if(title.isNotEmpty() && status=="Перейти в чат")Text(name)
                 Action(word(status)){a.openRoom(id)}
-                val note=remember(id,revision){contacts.getString("note."+id,"").orEmpty()}
                 if(note.isNotEmpty())Text(note)
                 TextButton(onClick={a.note(id)}){Text(word("Заметка"))}
             }

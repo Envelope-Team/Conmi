@@ -1,6 +1,5 @@
 package com.example.kletb
 
-import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -47,10 +46,7 @@ private fun date(value:Long)=DateFormat.getDateInstance().format(Date(value))
                 if(page!="home")TextButton(onClick={back()}){Text("‹  "+word("Назад"))}
                 when(page){
                     "requests"->{
-                        val pending=members.filterNot{it.optBoolean("accepted")}
-                        if(pending.isEmpty())Tile{Text(word("Открытых приглашений пока нет."))}
-                        pending.forEach{person->Action(person.optString("invitationTitle").ifBlank { person.optString("name") }){bridge.member(person.optString("id"),"chat")}}
-                        TextButton(onClick={a.startActivity(Intent(a,DemoActivity::class.java))}){Text(word("Попробовать демо входящих заявок"))}
+                        Tile { Text(word("Входящих заявок пока нет")) }
                     }
                     "profile"->if(member!=null){
                         val rows=member.optJSONArray("rows")
@@ -72,8 +68,8 @@ private fun date(value:Long)=DateFormat.getDateInstance().format(Date(value))
                             LinearProgressIndicator(progress={accepted.size.toFloat()/Dashboard.CAPACITY},modifier=Modifier.fillMaxWidth())
                         }
                         Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                            Column(Modifier.weight(1f)){Action(word("Заявки")+" · "+(members.size-accepted.size)){page="requests"}}
-                            Column(Modifier.weight(1f)){Action(word("Код набора"),members.size<Dashboard.CAPACITY){bridge.open("invite")}}
+                            Column(Modifier.weight(1f)){Action(word("Заявки")+" · "+0){page="requests"}}
+                            Column(Modifier.weight(1f)){Action(word("Мои коды")){bridge.open("invitations")}}
                         }
                         Text(word("Мои участники"),style=MaterialTheme.typography.titleLarge)
                         if(accepted.isEmpty())Tile(Modifier.fillMaxWidth()){
