@@ -219,11 +219,20 @@ public class ChatActivity extends Appearance {
             handler.removeCallbacks(poll);afterRead=null;status=new TextView(this);
             taskDraft=null;createButton=null;
             java.util.List<String> rooms=new java.util.ArrayList<>();
-            for(String key:contacts.getAll().keySet())if(key.startsWith("invite.") && (!invitationsOnly || !contacts.getString(key,"").isEmpty()))rooms.add(key.substring(7));
+            java.util.List<String> refreshIds=new java.util.ArrayList<>();
+            for(String key:contacts.getAll().keySet()){
+                if(!key.startsWith("invite."))continue;
+                String id=key.substring(7);
+                if(contacts.getString(key,"").isEmpty())continue;
+                refreshIds.add(id);
+                if(invitationsOnly || contacts.getBoolean("accepted."+id,false)){
+                    rooms.add(id);
+                }
+            }
             rooms.sort((x,y)->display(x).compareToIgnoreCase(display(y)));
             mountRooms(this,rooms);
             final int generation=++directoryGeneration;
-            for(String id:rooms)directory.execute(()->refreshContact(id,null,generation));
+            for(String id:refreshIds)directory.execute(()->refreshContact(id,null,generation));
             return;
         }
         page(tr("Чат"));
@@ -265,9 +274,11 @@ public class ChatActivity extends Appearance {
                 runOnUiThread(()->{
                     if(isDestroyed()||(!screen.equals("hub")&&!invitationDirectory())||generation!=directoryGeneration)return;
                     String name=data.optString("name");if(!name.isEmpty())remember("name.",id,name);
-                    boolean accepted=data.optBoolean("accepted");
+                    boolean accepted=data.optBoolean("accepted"); boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted; boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted;
                     contacts.edit().putBoolean("accepted."+id,accepted).putBoolean("closed."+id,data.optBoolean("declined")).apply();
                     if(row!=null)row.setText(accepted?display(id):data.optBoolean("declined")?"Приглашение отклонено":"Ожидает принятия · "+id.substring(0,4));
+                    if(changed && screen.equals("hub"))home(false);
+                    if(changed && screen.equals("hub"))home(false);
                 });
             }
         }catch(Exception ignored){}finally{if(conn!=null)conn.disconnect();}
