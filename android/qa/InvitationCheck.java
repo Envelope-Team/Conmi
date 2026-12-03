@@ -9,6 +9,9 @@ public final class InvitationCheck {
         String code="CN-2ABC-3JKM-78XY";
         check(code.toLowerCase(),code);check("cn2abc3jkm78xy",code);
         check("Код: "+code+"!",code);check("foo","");check("CN-AAAA-BBBB","");
-        System.out.println("8 invitation parser cases passed");
+        String permanent="CM-0123456789ABCDEF12345678";
+        check(permanent.toLowerCase(),permanent);check("Conmi: "+permanent+"!",permanent);
+        check(permanent+"9","");check(permanent.substring(0,20),"");
+        System.out.println("12 invitation parser cases passed");
     }
 }

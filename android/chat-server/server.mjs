@@ -183,6 +183,7 @@ function removeRoom(id){
   try{
     dropRoomMedia(id);
     db.prepare('DELETE FROM invites WHERE room=?').run(id);
+    db.prepare("UPDATE applications SET state='archived',room=NULL WHERE room=?").run(id);
     db.prepare('DELETE FROM rooms WHERE id=?').run(id);
     db.exec('COMMIT');
   }catch(e){db.exec('ROLLBACK');mediaTotal=totalMediaSize.get().n;throw e;}
@@ -201,6 +202,118 @@ function cleanup(now=Date.now()){
   mediaTotal=totalMediaSize.get().n;
 }
 
+// A reusable code identifies immutable terms, never a room credential.
+db.exec(`
+  BEGIN IMMEDIATE;
+  CREATE TABLE IF NOT EXISTS recruitment (
+    id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, owner TEXT NOT NULL,
+    title TEXT NOT NULL, author TEXT NOT NULL, task TEXT NOT NULL, plan TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS recruitment_owner ON recruitment(owner);
+  CREATE TABLE IF NOT EXISTS applications (
+    id TEXT PRIMARY KEY, recruitment TEXT NOT NULL REFERENCES recruitment(id),
+    guest TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+    room TEXT UNIQUE, UNIQUE(recruitment,guest)
+  );
+  CREATE INDEX IF NOT EXISTS applications_queue ON applications(recruitment,state);
+  COMMIT;
+`);
+const occupied=db.prepare(`SELECT
+  (SELECT count(*) FROM rooms WHERE json_extract(data,'$.owner')=? AND json_extract(data,'$.guest') IS NOT NULL)
+  + (SELECT count(*) FROM applications a JOIN recruitment r ON r.id=a.recruitment
+     WHERE r.owner=? AND a.state='approved') AS n`);
+const ownedCodes=db.prepare('SELECT id,code,title,enabled FROM recruitment WHERE owner=? ORDER BY rowid DESC');
+const findCode=db.prepare('SELECT * FROM recruitment WHERE code=?');
+const findApplication=db.prepare('SELECT * FROM applications WHERE recruitment=? AND guest=?');
+const roster=db.prepare('SELECT id,name,state,room FROM applications WHERE recruitment=? ORDER BY rowid');
+const enrollmentActions=['create','list','detail','disable','resolve','apply','status','approve','reject','confirm'];
+function enrollment(action,token,b){
+  const fail=(status,error)=>[status,{error}];
+  const ok=value=>[200,value];
+  if(!uuid.test(token))return fail(403,'auth');
+  if(action==='list')return ok({codes:ownedCodes.all(token)});
+  if(action==='create'){
+    if(typeof b.id!=='string'||!uuid.test(b.id)||!validName(b.title)||!validName(b.author)||typeof b.text!=='string'||
+       b.text.length>1000||!validPlan(b.plan)||b.file!=null)return fail(400,'terms');
+    const prior=db.prepare('SELECT * FROM recruitment WHERE id=?').get(b.id);
+    const plan=JSON.stringify(b.plan);
+    if(prior){
+      if(prior.owner!==token||prior.title!==b.title||prior.author!==b.author||prior.task!==b.text||prior.plan!==plan)return fail(409,'conflict');
+      return ok({code:prior.code});
+    }
+    const code='CM-'+randomBytes(12).toString('hex').toUpperCase();
+    db.prepare('INSERT INTO recruitment(id,code,owner,title,author,task,plan) VALUES(?,?,?,?,?,?,?)')
+      .run(b.id,code,token,b.title,b.author,b.text,plan);
+    return ok({code});
+  }
+  const r=typeof b.code==='string' && findCode.get(b.code.toUpperCase());
+  if(!r)return fail(404,'code');
+  const terms={author:r.author,text:r.task,plan:JSON.parse(r.plan)};
+  if(['detail','disable','approve','reject'].includes(action)){
+    if(r.owner!==token)return fail(403,'owner');
+    if(action==='detail')return ok({title:r.title,enabled:!!r.enabled,...terms,applications:roster.all(r.id)});
+    if(action==='disable'){
+      db.prepare('UPDATE recruitment SET enabled=0 WHERE id=?').run(r.id);
+      return ok({enabled:false});
+    }
+    if(typeof b.application!=='string'||!uuid.test(b.application))return fail(400,'application');
+    const a=db.prepare('SELECT id,state FROM applications WHERE id=? AND recruitment=?').get(b.application,r.id);
+    if(!a)return fail(404,'application');
+    const next=action==='approve'?'approved':'rejected';
+    if(a.state===next || (action==='approve' && a.state==='active'))return ok({state:a.state});
+    if(a.state!=='pending' && !(action==='reject' && a.state==='approved'))return fail(409,'decision');
+    if(action==='approve' && occupied.get(token,token).n>=10)return fail(409,'capacity');
+    db.prepare('UPDATE applications SET state=? WHERE id=?').run(next,a.id);
+    return ok({state:next});
+  }
+  if(r.owner===token)return fail(403,'self');
+  let a=findApplication.get(r.id,token);
+  if(!r.enabled && !a)return fail(410,'disabled');
+  if(action==='resolve')return ok(terms);
+  if(action==='apply' && !a){
+    if(!validName(b.name))return fail(400,'name');
+    db.prepare('INSERT INTO applications(id,recruitment,guest,name) VALUES(?,?,?,?)')
+      .run(randomUUID(),r.id,token,b.name.trim());
+    a=findApplication.get(r.id,token);
+  }
+  if(!a)return fail(404,'application');
+  if(action==='confirm' && a.state!=='active'){
+    if(a.state!=='approved')return fail(409,'approval');
+    const room=randomUUID();
+    const data={owner:r.owner,guest:token,guestName:a.name,task:r.task,author:r.author,plan:terms.plan,messages:[],created:Date.now()};
+    const error=confirmTerms(data,b);
+    if(error)return fail(error,'terms');
+    store(room,data);
+    db.prepare("UPDATE applications SET state='active',room=? WHERE id=?").run(room,a.id);
+    return ok({state:'active',room});
+  }
+  return ok({state:a.state,room:a.room,...terms});
+}
+
+function confirmTerms(r,body){
+  if(body.confirmPlan!==true)return 409;
+  const p=r.plan, now=Date.now();
+  if(p.kind==='bundle'){
+    if(body.bundleVersion!==1)return 409;
+    const bundle=acceptBundle(p,body,r.task,now);
+    if(!bundle)return 400;
+    if(bundle.items.length)r.rule=bundle;
+  }else{
+    const duration=p.kind==='block'?p.minutes*60000:p.days*86400000;
+    const rule={kind:p.kind,days:p.days,id:randomUUID(),note:r.task,state:'accepted',since:now,until:now+duration};
+    if(['night','internet'].includes(p.kind))Object.assign(rule,{start:p.start,end:p.end});
+    if(['apps','block'].includes(p.kind)){
+      rule.minutes=p.minutes;
+      const apps=body.apps;
+      if(!Array.isArray(apps)||!apps.length||apps.length>500||apps.some(a=>!a||a.group!==p.group||!/^[a-zA-Z0-9_.]{1,180}$/.test(a.id)||typeof a.name!=='string'||!a.name||a.name.length>100)||new Set(apps.map(a=>a.id)).size!==apps.length)return 400;
+      rule.apps=apps.map(({id,name,group})=>({id,name,group}));
+    }
+    if(p.kind==='device')rule.minutes=p.minutes;
+    if(p.kind!=='connect')r.rule=rule;
+  }
+  return 0;
+}
 const preview=r=>({task:r.task,author:r.author||'',plan:r.plan||null,attachment:r.attachment||null});
 function handle(id,action,token,body,reply,client){
   if (!uuid.test(token)) return reply({},403);
@@ -233,27 +346,10 @@ function handle(id,action,token,body,reply,client){
   }
   if(action==='accept' && token===r.owner)return reply({},403);
   if(action==='accept' && !r.guest && r.invite && body?.invite===r.invite && token!==r.owner && token!==r.invite){
+    if(db.prepare('SELECT 1 FROM recruitment WHERE owner=? LIMIT 1').get(r.owner) && occupied.get(r.owner,r.owner).n>=10)return reply({error:'capacity'},409);
     if(r.plan){
-      if(body.confirmPlan!==true)return reply({error:'upgrade'},409);
-      const p=r.plan, now=Date.now();
-      if(p.kind==='bundle'){
-        if(body.bundleVersion!==1)return reply({error:'upgrade'},409);
-        const bundle=acceptBundle(p,body,r.task,now);
-        if(!bundle)return reply({},400);
-        if(bundle.items.length)r.rule=bundle;
-      }else{
-      const duration=p.kind==='block'?p.minutes*60000:p.days*86400000;
-      const rule={kind:p.kind,days:p.days,id:randomUUID(),note:r.task,state:'accepted',since:now,until:now+duration};
-      if(['night','internet'].includes(p.kind))Object.assign(rule,{start:p.start,end:p.end});
-      if(['apps','block'].includes(p.kind)){
-        rule.minutes=p.minutes;
-        const apps=body.apps;
-        if(!Array.isArray(apps)||!apps.length||apps.length>500||apps.some(a=>!a||a.group!==p.group||!/^[a-zA-Z0-9_.]{1,180}$/.test(a.id)||typeof a.name!=='string'||!a.name||a.name.length>100)||new Set(apps.map(a=>a.id)).size!==apps.length)return reply({},400);
-        rule.apps=apps.map(({id,name,group})=>({id,name,group}));
-      }
-      if(p.kind==='device')rule.minutes=p.minutes;
-      if(p.kind!=='connect')r.rule=rule;
-      }
+      const error=confirmTerms(r,body);
+      if(error)return reply(error===409?{error:'upgrade'}:{},error);
       if(r.attachment)r.messages.push({id,owner:true,text:r.task,attachment:r.attachment});
     }
     r.guestName=String(body.name||'').trim().slice(0,50);
@@ -317,20 +413,29 @@ const SECURITY_HEADERS={'Content-Type':'application/json; charset=utf-8','Cache-
 const ACTIONS=['create','revoke','media','preview','accept','decline','meta','rename','read','send','catalog','propose','decide','extraAsk','extraDecide','extraAck'];
 const server=http.createServer(async(req,res)=>{
   const reply=(obj,status=200,extra={})=>{if(res.headersSent)return;res.writeHead(status,{...SECURITY_HEADERS,...extra});res.end(JSON.stringify(obj));};
-  if(req.method==='GET' && req.url==='/healthz')return reply({service:'conmi-chat',version:'0.8'});
+  if(req.method==='GET' && req.url==='/healthz')return reply({service:'conmi-chat',version:'0.8',enrollment:1});
   const [,id,action,...rest]=req.url.split('/');
   const resolve=req.url==='/invites/resolve';
-  if(req.method!=='POST' || (!resolve && (rest.length || !uuid.test(id) || !ACTIONS.includes(action))))return reply({},404);
+  const multi=id==='enrollment' && !rest.length && enrollmentActions.includes(action);
+  if(req.method!=='POST' || (!resolve && !multi && (rest.length || !uuid.test(id) || !ACTIONS.includes(action))))return reply({},404);
   // Лимиты проверяем ДО чтения тела: иначе каждый лишний запрос заставлял бы
   // сервер принимать и разбирать до 4 МБ.
   const client=clientKey(req);
-  const kind=resolve?'resolve':action;
+  const kind=resolve || (multi && action==='apply')?'resolve':action;
   if(!limiters.general.take(client)||(limiters[kind]&&!limiters[kind].take(client)))return reply({error:'rate'},429,{'Retry-After':'60'});
   try{
     const chunks=[];let size=0;
-    for await(const chunk of req){size+=chunk.length;if(size>((action==="catalog"||action==="accept")?131072:["send","create"].includes(action)?4220000:8192))return reply({},413);chunks.push(chunk);}
+    for await(const chunk of req){size+=chunk.length;if(size>(multi?(action==="confirm"?131072:8192):((action==="catalog"||action==="accept")?131072:["send","create"].includes(action)?4220000:8192)))return reply({},413);chunks.push(chunk);}
     let data;try{data=JSON.parse(Buffer.concat(chunks).toString());}catch{return reply({},400);}
     if(!data || typeof data!=='object' || Array.isArray(data))return reply({},400);
+    if(multi){
+      db.exec('BEGIN IMMEDIATE');
+      try{
+        const [status,result]=enrollment(action,req.headers.authorization?.match(/^Bearer (.+)$/)?.[1],data);
+        db.exec(status===200?'COMMIT':'ROLLBACK');
+        return reply(result,status);
+      }catch(e){if(db.isTransaction)db.exec('ROLLBACK');throw e;}
+    }
     if(resolve){
       const match=typeof data.code==='string' && lookup.get(data.code.toUpperCase());
       const row=match && read.get(match.room), r=row && JSON.parse(row.data);

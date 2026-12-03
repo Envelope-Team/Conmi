@@ -74,7 +74,7 @@ private fun date(value:Long)=DateFormat.getDateInstance().format(Date(value))
                         Text(word("Мои участники"),style=MaterialTheme.typography.titleLarge)
                         if(accepted.isEmpty())Tile(Modifier.fillMaxWidth()){
                             Text(word("Пока нет участников"));Text(word("Когда человек примет приглашение, здесь появится его профиль."))
-                            Action(word("Создать приглашение"),members.size<Dashboard.CAPACITY){bridge.open("invite")}
+                            Action(word("Создать приглашение")){bridge.open("invite")}
                         }
                         accepted.forEach{person->Entry(person.optString("name"),Icons.Outlined.Person,
                             word(if((person.optJSONArray("rows")?.length()?:0)>0)"Ограничения активны" else "Открыть профиль")){

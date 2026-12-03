@@ -127,7 +127,6 @@ public class ChatActivity extends Appearance {
         }else if(host && "invitations".equals(action)){
             showInvitations();
         }else if(host && "invite".equals(action)){
-            if(Dashboard.outgoing(this).size()>=Dashboard.CAPACITY)home();
             compose();
         }else if(!host){
             String guest=prefs.getString("guestRoom",invite.isEmpty()?room:"");
@@ -225,7 +224,7 @@ public class ChatActivity extends Appearance {
                 String id=key.substring(7);
                 if(contacts.getString(key,"").isEmpty())continue;
                 refreshIds.add(id);
-                if(invitationsOnly || contacts.getBoolean("accepted."+id,false)){
+                if(invitationsOnly ? !contacts.getBoolean("cmRoom."+id,false) : contacts.getBoolean("accepted."+id,false)){
                     rooms.add(id);
                 }
             }
@@ -268,16 +267,24 @@ public class ChatActivity extends Appearance {
             conn.setConnectTimeout(3500);conn.setReadTimeout(3500);conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");conn.setDoOutput(true);conn.setRequestProperty("Authorization","Bearer "+token);
             try(OutputStream o=conn.getOutputStream()){o.write(new byte[]{123,125});}
-            if(conn.getResponseCode()==200)TrustedClock.sync(this,conn.getDate());
+            int http=conn.getResponseCode();
+            if(http==404 && contacts.getBoolean("cmRoom."+id,false)){
+                runOnUiThread(()->{
+                    if(!isDestroyed() && directoryGeneration==generation)
+                        contacts.edit().putBoolean("closed."+id,true).apply();
+                });
+                return;
+            }
+            if(http!=200)return;
+            TrustedClock.sync(this,conn.getDate());
             try(BufferedReader reader=new BufferedReader(new InputStreamReader(conn.getInputStream(),"UTF-8"))){
                 JSONObject data=new JSONObject(reader.readLine());
                 runOnUiThread(()->{
                     if(isDestroyed()||(!screen.equals("hub")&&!invitationDirectory())||generation!=directoryGeneration)return;
                     String name=data.optString("name");if(!name.isEmpty())remember("name.",id,name);
-                    boolean accepted=data.optBoolean("accepted"); boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted; boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted;
+                    boolean accepted=data.optBoolean("accepted"); boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted;
                     contacts.edit().putBoolean("accepted."+id,accepted).putBoolean("closed."+id,data.optBoolean("declined")).apply();
                     if(row!=null)row.setText(accepted?display(id):data.optBoolean("declined")?"Приглашение отклонено":"Ожидает принятия · "+id.substring(0,4));
-                    if(changed && screen.equals("hub"))home(false);
                     if(changed && screen.equals("hub"))home(false);
                 });
             }
@@ -295,11 +302,11 @@ public class ChatActivity extends Appearance {
         String code=pendingInvitationCode(id);
         if(!code.isEmpty())shareCode(code);
     }
-    private void copyCode(CharSequence code){
+    void copyCode(CharSequence code){
         ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Conmi",code));
         Toast.makeText(this,tr("Код скопирован"),Toast.LENGTH_SHORT).show();
     }
-    private void shareCode(String code){
+    void shareCode(String code){
         startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT,code),"Отправить код"));
     }
@@ -431,17 +438,29 @@ public class ChatActivity extends Appearance {
     private boolean nativeHistory;
     void createFromCompose(String title,String name,String note,JSONObject plan,String attachment) {
         if(busy){feedback(tr("Дождитесь ответа сервера"));return;}
-        if(!"host".equals(Dashboard.role(this)) || Dashboard.outgoing(this).size()>=Dashboard.CAPACITY){feedback(tr("Все места заняты"));return;}
+        if(!"host".equals(Dashboard.role(this)) || (!attachment.isEmpty() && Dashboard.outgoing(this).size()>=Dashboard.CAPACITY)){feedback(tr("Все места заняты"));return;}
         if(name.trim().isEmpty()||name.length()>50||note.length()>500){feedback(tr("Проверьте имя и комментарий"));return;}
         try {
             JSONObject data=json("text",note.isEmpty()?tr("Приглашение"):note,"author",name);
             data.put("plan",plan);
-            if(!attachment.isEmpty())data.put("localFile",attachment);
-            submitInvitation(data,name,note,title);
+            if(!attachment.isEmpty()){
+                data.put("localFile",attachment);
+                submitInvitation(data,name,note,title);
+                return;
+            }
+            data.put("title",title);data.put("text",note);
+            String signature=data.toString();
+            String id=signature.equals(pref("cmDraft"))?pref("cmDraftId"):random();
+            prefs.edit().putString("cmDraft",signature).putString("cmDraftId",id).apply();
+            data.put("id",id);
+            call("enrollment/create",data,token,result->{
+                prefs.edit().remove("cmDraft").remove("cmDraftId").putString("authorDraft",name)
+                    .putString("cmOpen",result.optString("code")).apply();
+                showInvitations();feedback(tr("Постоянный код создан"));
+            });
         } catch(JSONException ex){feedback(tr("Не удалось подготовить задание"));}
     }
     void compose(){
-        if(Dashboard.outgoing(this).size()>=Dashboard.CAPACITY){feedback("Все 10 мест заняты участниками или открытыми приглашениями.");return;}
         screen="compose";status=new TextView(this);taskDraft=null;createButton=null;handler.removeCallbacks(poll);afterRead=null;
         if(mountInvitation(this))return;
         page(tr("Создать приглашение"));card(tr("Виды ограничений"));
@@ -608,6 +627,7 @@ public class ChatActivity extends Appearance {
             String guestName=name.trim();
             if(guestName.length()>50){feedback(tr("До 50 символов"));return;}
             prefs.edit().putString("myGuestName",guestName).apply();
+            if(value.startsWith("CM-")){feedback("Откройте постоянный код в Compose-версии Conmi.");return;}
             if(value.startsWith("CN-")){
                 call("resolve",json("code",value),"",r->{room=r.optString("room");invite=r.optString("invite");showPreview(r);});
             }else{
@@ -615,8 +635,24 @@ public class ChatActivity extends Appearance {
                 call("preview",json(),invite,r->showPreview(r));
             }
     }
+    void confirmEnrollment(String code,JSONObject terms){
+        if(busy || !"participant".equals(Dashboard.role(this)) || !code.equals(pref("cmPending")) || !pref("guestRoom").isEmpty())return;
+        try{
+            JSONObject preview=new JSONObject(terms.toString());
+            preview.put("task",terms.optString("text"));preview.put("cmCode",code);
+            showPreview(preview);
+        }catch(JSONException e){feedback("Не удалось прочитать условия");}
+    }
+    void enterEnrollmentRoom(String id,String author){
+        if(!"participant".equals(Dashboard.role(this)) || id.isEmpty() || (!pref("guestRoom").isEmpty() && !pref("guestRoom").equals(id)))return;
+        if(contacts.getBoolean("ended."+id,false)){prefs.edit().remove("cmPending").apply();feedback("Эта переписка завершена на телефоне");return;}
+        room=id;invite="";
+        contacts.edit().putString("invite."+id,"").putString("name."+id,author).putBoolean("accepted."+id,true).putBoolean("cmRoom."+id,true).apply();
+        prefs.edit().putString("guestRoom",id).putString("room",id).putString("invite","").remove("cmPending").apply();
+        openRoom(id);
+    }
     private void showPreview(JSONObject r){
-        if(contacts.contains("invite."+room)){feedback("Это приглашение уже есть в ваших собеседниках.");return;}
+        if(!r.has("cmCode") && contacts.contains("invite."+room)){feedback("Это приглашение уже есть в ваших собеседниках.");return;}
         if(!pref("guestRoom").isEmpty()&&!room.equals(pref("guestRoom"))){feedback("Сначала завершите текущее входящее задание в его чате.");return;}
         JSONObject plan=r.optJSONObject("plan");
         if(plan!=null && "bundle".equals(plan.optString("kind")) && plan.optInt("version")!=1){
@@ -689,10 +725,17 @@ public class ChatActivity extends Appearance {
         }
         if(r.optJSONObject("attachment")!=null)text.append("\nВложение откроется в чате.");text.append("\n\nПосле принятия откроется переписка с автором.");
         status.setText("");new AlertDialog.Builder(this).setTitle(author.isEmpty()?"Вам пришло задание":"Вам пришло задание от "+author)
-            .setMessage(text.toString()).setNegativeButton(tr("Отклонить"),(d,w)->call("decline",json(),invite,ignored->{home();feedback(tr("Приглашение отклонено"));}))
+            .setMessage(text.toString()).setNegativeButton(tr(r.has("cmCode")?"Позже":"Отклонить"),(d,w)->{if(!r.has("cmCode"))call("decline",json(),invite,ignored->{home();feedback(tr("Приглашение отклонено"));});})
             .setPositiveButton(tr("Принять"),(d,w)->{try{
                 JSONObject data=json("invite",invite,"name",pref("myGuestName"));data.put("confirmPlan",true);data.put("apps",apps);
                 if(p!=null && "bundle".equals(p.optString("kind")))data.put("bundleVersion",1);
+                if(r.has("cmCode")){
+                    String code=r.getString("cmCode");
+                    if(!code.equals(pref("cmPending")) || !pref("guestRoom").isEmpty())return;
+                    data.remove("invite");data.put("code",code);
+                    call("enrollment/confirm",data,token,response->enterEnrollmentRoom(response.optString("room"),author));
+                    return;
+                }
                 prefs.edit().putString("joining",room).putString("joiningCode",invite).putString("joinData",data.toString()).apply();resumeJoin();
             }catch(JSONException e){feedback("Откройте приглашение ещё раз");}}).show();
     }
@@ -767,7 +810,7 @@ public class ChatActivity extends Appearance {
         if(top!=null){toolbar.removeAllViews();toolbar.addView(top,-1,-2);}
         status=label("");status.setAccessibilityLiveRegion(1);
         invitePanel=column();page.addView(invitePanel);section=invitePanel;
-        if(!invite.isEmpty()){
+        if(!invite.isEmpty() && !contacts.getBoolean("cmRoom."+room,false)){
             label("Отправьте код участнику. Во вкладке «Чат» он сможет ввести код и посмотреть условия.");
             TextView codeText=label(contact("code.",room).isEmpty()?room+"/"+invite:contact("code.",room));
             codeText.setGravity(17);codeText.setPadding(0,dp(20),0,dp(20));codeText.setTextSize(21);codeText.setTextIsSelectable(true);codeText.setTag("code");
@@ -833,6 +876,7 @@ public class ChatActivity extends Appearance {
                     PauseNetwork.setWanted(this,false);
                     stopService(new Intent(this,PauseNetwork.class));prefs.edit().remove("guestRoom").apply();
                 }
+                if(contacts.getBoolean("cmRoom."+room,false))contacts.edit().putBoolean("ended."+room,true).apply();
                 contacts.edit().remove("invite."+room).remove("name."+room).remove("note."+room).remove("invitationTitle."+room).remove("accepted."+room).remove("code."+room).apply();
                 prefs.edit().remove("room").remove("invite").remove("draftText"+room).remove("draftId"+room).apply();home();
             })).show());
@@ -846,7 +890,7 @@ public class ChatActivity extends Appearance {
         if(!peer.isEmpty())remember("name.",room,peer);
         contacts.edit().putBoolean("closed."+room,closed).apply();
         contacts.edit().putBoolean("accepted."+room,accepted).apply();
-        if(!invite.isEmpty()){
+        if(!invite.isEmpty() && !contacts.getBoolean("cmRoom."+room,false)){
             TextView codeView=(TextView)page.findViewWithTag("code");String value=r.optString("code");
             if(!value.isEmpty()){remember("code.",room,value);codeView.setText(value);}
             codeView.setVisibility(accepted||closed?8:0);page.findViewWithTag("copy").setVisibility(accepted||closed?8:0);
@@ -898,7 +942,7 @@ public class ChatActivity extends Appearance {
             try{
                 if(data.has("localFile")){String uri=data.getString("localFile");data.remove("localFile");
                     try{data.put("file",fileData(uri));}catch(Exception e){http=413;throw e;}}
-                c=(HttpURLConnection)new URL(base+(action.equals("resolve")?"/invites/resolve":"/"+target+"/"+action)).openConnection();
+                c=(HttpURLConnection)new URL(base+(action.startsWith("enrollment/")?"/"+action:action.equals("resolve")?"/invites/resolve":"/"+target+"/"+action)).openConnection();
                 c.setConnectTimeout(10000);c.setReadTimeout(10000);c.setInstanceFollowRedirects(false);
                 c.setRequestMethod("POST");c.setDoOutput(true);if(!key.isEmpty())c.setRequestProperty("Authorization","Bearer "+key);
                 c.setRequestProperty("Content-Type","application/json");

@@ -104,9 +104,9 @@ private fun invitationPlan(items: JSONArray, hasMessage: Boolean, days: Int): JS
 
 @Composable internal fun InvitationScreen(a:ChatActivity){
     val pref=a.getSharedPreferences("taskChat",0)
-    val draft=remember { Dashboard.`object`(pref.getString("pendingSignature","{}")) }
+    val draft=remember { Dashboard.`object`(pref.getString("cmDraft",pref.getString("pendingSignature","{}"))) }
     val prior=draft.optJSONObject("plan")
-    var title by rememberSaveable {mutableStateOf(pref.getString("invitationTitleDraft","").orEmpty())}
+    var title by rememberSaveable {mutableStateOf(draft.optString("title",pref.getString("invitationTitleDraft","").orEmpty()))}
     var block by rememberSaveable { mutableStateOf(prior?.optString("kind") == "block") }
     val classicGroups=listOf("Мессенджеры","Соцсети","Видео","Игры","Браузеры","Другие")
     var blockGroup by rememberSaveable {mutableStateOf(prior?.optString("group")?.takeIf { it in classicGroups } ?: classicGroups.first())}
@@ -120,8 +120,8 @@ private fun invitationPlan(items: JSONArray, hasMessage: Boolean, days: Int): JS
         }
     }
     val old=remember{RuleSet.items(prior)}
-    var name by rememberSaveable {mutableStateOf(pref.getString("authorDraft","").orEmpty())}
-    var note by rememberSaveable {mutableStateOf(pref.getString("taskDraft","").orEmpty())}
+    var name by rememberSaveable {mutableStateOf(draft.optString("author",pref.getString("authorDraft","").orEmpty()))}
+    var note by rememberSaveable {mutableStateOf(draft.optString("text",pref.getString("taskDraft","").orEmpty()))}
     var attachMessage by rememberSaveable { mutableStateOf(note.isNotBlank() || attachment.isNotEmpty() || prior?.optString("kind") == "text") }
     var days by rememberSaveable {mutableIntStateOf(prior?.optInt("days",7)?:7)}
     var categories by rememberSaveable {mutableStateOf(old.any{it.optString("kind")=="apps"})}
@@ -168,7 +168,7 @@ private fun invitationPlan(items: JSONArray, hasMessage: Boolean, days: Int): JS
     val plan = invitationPlan(items, message.isNotEmpty() || file.isNotEmpty(), days)
     val otherRules = categories || daily || sleep || request
     val videoInBundle = categories && picks[groups.indexOf("Видео")] > 0 && items.length() > 1
-    val valid = plan != null && name.isNotBlank() && name.length <= 50 &&
+    val valid = (file.isNotEmpty() || (title.isNotBlank() && title.trim().length <= 50)) && plan != null && name.isNotBlank() && name.length <= 50 &&
         (!attachMessage || note.length <= 500) && (!categories || picks.any { it > 0 }) &&
         (!sleep || from != to) && !(block && otherRules) && !videoInBundle
     val create = {
@@ -187,7 +187,7 @@ private fun invitationPlan(items: JSONArray, hasMessage: Boolean, days: Int): JS
                     }
                     Text(word("Создать приглашение"), style = MaterialTheme.typography.titleLarge)
                 }
-                FieldCard("Название приглашения", title, "Видно только вам", Icons.Outlined.Edit) { title = it }
+                FieldCard("Название приглашения", title, "Видно только вам · до 50 символов", Icons.Outlined.Edit) { title = it }
                 FieldCard("Ваше имя", name, "Это имя увидит получатель.", Icons.Outlined.Person, name.length > 50) { name = it }
                 RuleCard("Лимит категории приложений", "Дневной лимит для каждой выбранной категории.",
                     Icons.AutoMirrored.Outlined.List, categories, enabled = !block, change = { categories = it }) {
@@ -233,6 +233,7 @@ private fun invitationPlan(items: JSONArray, hasMessage: Boolean, days: Int): JS
                     TextButton(onClick = { picker.launch(arrayOf("image/jpeg","image/png","image/webp","video/mp4")) }) {
                         Text(word(if (attachment.isEmpty()) "Прикрепить фото / видео" else "Вложение выбрано"))
                     }
+                    Text(word("С вложением будет создан одноразовый код CN. Без вложения — постоянный код CM."))
                     if (attachment.isNotEmpty()) TextButton(onClick = { attachment = "" }) { Text(word("Убрать вложение")) }
                 }
                 if (block) Text(word("Срок после принятия") + " · " + blockMinutes + " " + word("мин"), Modifier.padding(8.dp))

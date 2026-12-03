@@ -19,26 +19,27 @@ import androidx.compose.ui.unit.dp
         contacts.registerOnSharedPreferenceChangeListener(listener)
         onDispose{contacts.unregisterOnSharedPreferenceChangeListener(listener)}
     }
-    Page(word(if(a.invitationDirectory()) "Мои коды" else "Чат")){
-        if(a.invitationDirectory()){
-            if(a.invitationDirectory()){
-            Action(word("Создать приглашение"),Dashboard.outgoing(a).size<Dashboard.CAPACITY){a.compose()}
+    val invitations=a.invitationDirectory()
+    val prefs=a.getSharedPreferences("taskChat",0)
+    var selected by rememberSaveable { mutableStateOf(if(invitations)prefs.getString("cmOpen","").orEmpty() else "") }
+    LaunchedEffect(Unit){if(invitations)prefs.edit().remove("cmOpen").apply()}
+    val visibleRooms=remember(rooms,revision){
+        if(invitations)rooms else (rooms+Dashboard.outgoing(a)).distinct().filter {
+            contacts.getBoolean("accepted."+it,false) && !contacts.getBoolean("closed."+it,false) && !contacts.getBoolean("ended."+it,false)
         }
-        }
-        if(rooms.isEmpty()){
+    }
+    Page(word(if(invitations) "Мои коды" else "Чат")){
+        if(invitations && selected.isEmpty())Action(word("Создать приглашение")){a.compose()}
+        EnrollmentDirectory(a,invitations,rooms.isNotEmpty(),selected){selected=it}
+        if(selected.isNotEmpty())return@Page
+        if(visibleRooms.isEmpty() && !invitations){
             Tile(Modifier.fillMaxWidth()){
-                Text(word(if(a.invitationDirectory())
-                    "Здесь появятся созданные приглашения."
-                    else "Пока нет собеседников"))
-                if(!a.invitationDirectory()){
-                    Text(
-                        word("Когда участник примет приглашение, здесь появится ваша переписка."),
-                        style=MaterialTheme.typography.bodyMedium
-                    )
-                }
+                Text(word("Пока нет собеседников"))
+                Text(word("Когда участник подтвердит условия, здесь появится ваша переписка."),
+                    style=MaterialTheme.typography.bodyMedium)
             }
         }
-        for(id in rooms){
+        for(id in visibleRooms){
             val name=remember(id,revision){a.display(id)}
             val status=remember(id,revision){when{
                 contacts.getBoolean("closed."+id,false)->"Приглашение отклонено"
@@ -112,12 +113,30 @@ import androidx.compose.ui.unit.dp
 @Composable internal fun Join(a:ChatActivity,initialCode:String,initialName:String){
     var code by rememberSaveable(initialCode){mutableStateOf(initialCode)}
     var name by rememberSaveable{mutableStateOf(initialName)}
+    val prefs=a.getSharedPreferences("taskChat",0)
+    var selected by rememberSaveable { mutableStateOf(if(initialCode.isBlank())prefs.getString("cmPending","").orEmpty() else "") }
+    var validation by remember { mutableStateOf("") }
     Page(word("Подключиться по коду")){
+        if(selected.isNotEmpty()){
+            GuestEnrollment(a,selected,name){selected=""}
+            return@Page
+        }
+        val pending=prefs.getString("cmPending","").orEmpty()
+        if(pending.isNotEmpty())Action(word("Моя заявка")){selected=pending}
+        if(validation.isNotEmpty())Text(word(validation))
         Text(word("Введите код от управляющего, чтобы посмотреть приглашение. Вы сами решаете, принять условия или отклонить их."))
         Tile(Modifier.fillMaxWidth()){
-            OutlinedTextField(value=code,onValueChange={code=it},label={Text(word("Код CN-… или старая ссылка"))},modifier=Modifier.fillMaxWidth())
-            OutlinedTextField(value=name,onValueChange={name=it},label={Text(word("Ваше имя для автора (по желанию)"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
-            Action(word("Посмотреть условия"),code.isNotBlank() && name.length<=50){a.previewCode(code,name)}
+            OutlinedTextField(value=code,onValueChange={code=it},label={Text(word("Код CM-…, CN-… или старая ссылка"))},modifier=Modifier.fillMaxWidth())
+            OutlinedTextField(value=name,onValueChange={name=it},label={Text(word("Ваше имя для управляющего"))},modifier=Modifier.fillMaxWidth(),singleLine=true)
+            Action(word("Посмотреть условия"),code.isNotBlank() && name.length<=50){
+                val parsed=Invitation.parse(code.trim())
+                when{
+                    pending.isNotEmpty() && parsed!=pending -> validation="Сначала проверьте текущую заявку."
+                    parsed.startsWith("CM-") && name.isBlank() -> validation="Введите имя для заявки."
+                    parsed.startsWith("CM-") -> {validation="";selected=parsed}
+                    else -> a.previewCode(code,name)
+                }
+            }
         }
         TextButton(onClick={a.switchTab("demoJoin")}){Text(word("Демо заявки на этом телефоне"))}
     }
