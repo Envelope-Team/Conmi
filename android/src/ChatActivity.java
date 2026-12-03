@@ -219,11 +219,20 @@ public class ChatActivity extends Appearance {
             handler.removeCallbacks(poll);afterRead=null;status=new TextView(this);
             taskDraft=null;createButton=null;
             java.util.List<String> rooms=new java.util.ArrayList<>();
-            for(String key:contacts.getAll().keySet())if(key.startsWith("invite.") && (!invitationsOnly || !contacts.getString(key,"").isEmpty()))rooms.add(key.substring(7));
+            java.util.List<String> refreshIds=new java.util.ArrayList<>();
+            for(String key:contacts.getAll().keySet()){
+                if(!key.startsWith("invite."))continue;
+                String id=key.substring(7);
+                if(contacts.getString(key,"").isEmpty())continue;
+                refreshIds.add(id);
+                if(invitationsOnly || contacts.getBoolean("accepted."+id,false)){
+                    rooms.add(id);
+                }
+            }
             rooms.sort((x,y)->display(x).compareToIgnoreCase(display(y)));
             mountRooms(this,rooms);
             final int generation=++directoryGeneration;
-            for(String id:rooms)directory.execute(()->refreshContact(id,null,generation));
+            for(String id:refreshIds)directory.execute(()->refreshContact(id,null,generation));
             return;
         }
         page(tr("Чат"));
@@ -265,9 +274,11 @@ public class ChatActivity extends Appearance {
                 runOnUiThread(()->{
                     if(isDestroyed()||(!screen.equals("hub")&&!invitationDirectory())||generation!=directoryGeneration)return;
                     String name=data.optString("name");if(!name.isEmpty())remember("name.",id,name);
-                    boolean accepted=data.optBoolean("accepted");
+                    boolean accepted=data.optBoolean("accepted"); boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted; boolean changed=contacts.getBoolean("accepted."+id,false)!=accepted;
                     contacts.edit().putBoolean("accepted."+id,accepted).putBoolean("closed."+id,data.optBoolean("declined")).apply();
                     if(row!=null)row.setText(accepted?display(id):data.optBoolean("declined")?"Приглашение отклонено":"Ожидает принятия · "+id.substring(0,4));
+                    if(changed && screen.equals("hub"))home(false);
+                    if(changed && screen.equals("hub"))home(false);
                 });
             }
         }catch(Exception ignored){}finally{if(conn!=null)conn.disconnect();}
@@ -291,6 +302,85 @@ public class ChatActivity extends Appearance {
     private void shareCode(String code){
         startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT,code),"Отправить код"));
+    }
+    private void forgetInvitation(String id){
+        android.content.SharedPreferences.Editor edit=contacts.edit();
+        for(String prefix:new String[]{
+            "invite.","code.","name.","note.","invitationTitle.",
+            "accepted.","closed.","author.","rule."
+        })edit.remove(prefix+id);
+        edit.apply();
+        if(id.equals(pref("room"))){
+            prefs.edit().remove("room").remove("invite").apply();
+            room="";invite="";
+        }
+        home(true);
+    }
+
+    void deleteDeclinedInvitation(String id){
+        if(!"host".equals(Dashboard.role(this)))return;
+        if(!contacts.getBoolean("closed."+id,false) ||
+           contacts.getBoolean("accepted."+id,false))return;
+        new AlertDialog.Builder(this)
+            .setTitle("Удалить приглашение?")
+            .setMessage("Запись исчезнет из списка на этом телефоне.")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Удалить",(dialog,which)->forgetInvitation(id))
+            .show();
+    }
+
+    void revokeInvitation(String id){
+        if(!"host".equals(Dashboard.role(this)))return;
+        if(pendingInvitationCode(id).isEmpty())return;
+        new AlertDialog.Builder(this)
+            .setTitle("Отменить приглашение?")
+            .setMessage("Код перестанет работать. Это действие нельзя отменить.")
+            .setNegativeButton("Назад",null)
+            .setPositiveButton("Отменить приглашение",(dialog,which)->{
+                if(busy){
+                    Toast.makeText(this,"Дождитесь ответа сервера",Toast.LENGTH_LONG).show();
+                    return;
+                }
+                busy=true;
+                network.execute(()->{
+                    HttpURLConnection conn=null;
+                    int responseCode=0;
+                    try{
+                        conn=(HttpURLConnection)new URL(base+"/"+id+"/revoke").openConnection();
+                        conn.setConnectTimeout(10000);
+                        conn.setReadTimeout(10000);
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setRequestMethod("POST");
+                        conn.setDoOutput(true);
+                        conn.setRequestProperty("Authorization","Bearer "+token);
+                        conn.setRequestProperty("Content-Type","application/json");
+                        try(OutputStream stream=conn.getOutputStream()){
+                            stream.write("{}".getBytes("UTF-8"));
+                        }
+                        responseCode=conn.getResponseCode();
+                        TrustedClock.sync(this,conn.getDate());
+                    }catch(Exception ignored){
+                    }finally{
+                        if(conn!=null)conn.disconnect();
+                    }
+                    final int result=responseCode;
+                    runOnUiThread(()->{
+                        busy=false;
+                        if(isDestroyed()||isFinishing())return;
+                        if(result==200){
+                            forgetInvitation(id);
+                            Toast.makeText(this,"Приглашение отменено",Toast.LENGTH_LONG).show();
+                        }else{
+                            String message=result==409
+                                ?"Приглашение уже изменилось. Обновите список."
+                                :result==403
+                                ?"Нет прав на отмену приглашения."
+                                :"Не удалось отменить приглашение. Проверьте сервер и соединение.";
+                            Toast.makeText(this,message,Toast.LENGTH_LONG).show();
+                        }
+                    });
+                });
+            }).show();
     }
     void note(String id){
         EditText edit=new EditText(this);edit.setHint("Видна только вам");edit.setText(contact("note.",id));

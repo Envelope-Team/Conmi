@@ -20,8 +20,24 @@ import androidx.compose.ui.unit.dp
         onDispose{contacts.unregisterOnSharedPreferenceChangeListener(listener)}
     }
     Page(word(if(a.invitationDirectory()) "Мои коды" else "Чат")){
-        Action(word("Создать приглашение"),Dashboard.outgoing(a).size<Dashboard.CAPACITY){a.compose()}
-        if(rooms.isEmpty())Tile{Text(word("Здесь появятся ваши приглашения и люди, с которыми вы общаетесь."))}
+        if(a.invitationDirectory()){
+            if(a.invitationDirectory()){
+            Action(word("Создать приглашение"),Dashboard.outgoing(a).size<Dashboard.CAPACITY){a.compose()}
+        }
+        }
+        if(rooms.isEmpty()){
+            Tile(Modifier.fillMaxWidth()){
+                Text(word(if(a.invitationDirectory())
+                    "Здесь появятся созданные приглашения."
+                    else "Пока нет собеседников"))
+                if(!a.invitationDirectory()){
+                    Text(
+                        word("Когда участник примет приглашение, здесь появится ваша переписка."),
+                        style=MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
         for(id in rooms){
             val name=remember(id,revision){a.display(id)}
             val status=remember(id,revision){when{
@@ -60,6 +76,18 @@ import androidx.compose.ui.unit.dp
                                         menuOpen=false
                                         a.note(id)
                                     })
+                                    if(contacts.getBoolean("closed."+id,false) &&
+                                       !contacts.getBoolean("accepted."+id,false)){
+                                        DropdownMenuItem(text={Text(word("Удалить из списка"))},onClick={
+                                            menuOpen=false
+                                            a.deleteDeclinedInvitation(id)
+                                        })
+                                    }else if(hasCode){
+                                        DropdownMenuItem(text={Text(word("Отменить приглашение"))},onClick={
+                                            menuOpen=false
+                                            a.revokeInvitation(id)
+                                        })
+                                    }
                                 }
                             }
                         }

@@ -132,21 +132,21 @@ open class UiActivity : ComponentActivity() {
     fun sectionFrame(content:View,tab:String):View {
         val screen=this as Appearance
         return view {
-            Layout(if(this is ChatActivity && inConversation() && hideTabs && !enteredViaTab)null else tab,
+            Layout(if(this is ChatActivity && inConversation() && hideTabs)null else tab,
                 if(screen is ChatActivity) ::openPrimaryTab else screen::switchTab) {
                 AndroidView(factory={content},modifier=Modifier.fillMaxSize())
             }
         }
     }
     fun mountRooms(activity:ChatActivity,rooms:List<String>){
-        super.setContentView(view { Layout("chat",::openPrimaryTab){RoomDirectory(activity,rooms)} })
+        super.setContentView(view { Layout(if(activity.invitationDirectory()) null else "chat",::openPrimaryTab){RoomDirectory(activity,rooms)} })
     }
     fun mountJoin(activity:ChatActivity,code:String,name:String):Boolean {
-        super.setContentView(view { Layout("chat",::openPrimaryTab){Join(activity,code,name)} })
+        super.setContentView(view { Layout(null,::openPrimaryTab){Join(activity,code,name)} })
         return true
     }
     fun mountInvitation(activity:ChatActivity):Boolean {
-        super.setContentView(view { Layout("chat",::openPrimaryTab){InvitationScreen(activity)} })
+        super.setContentView(view { Layout(null,::openPrimaryTab){InvitationScreen(activity)} })
         return true
     }
     fun roomHeader(title:android.widget.TextView,options:android.widget.Button,back:Runnable)=view { RoomHeader(title,options,back::run) }
