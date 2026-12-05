@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 import net from 'node:net';
+import {DatabaseSync} from 'node:sqlite';
 
 const dir=await mkdtemp(join(tmpdir(),'conmi-enrollment-'));
 const probe=net.createServer().listen(0,'127.0.0.1');
@@ -16,9 +17,9 @@ const port=probe.address().port;
 await new Promise(resolve=>probe.close(resolve));
 const base='http://127.0.0.1:'+port;
 let proc;
-async function start(){
+async function start(extraEnv={}){
   proc=spawn(process.execPath,[fileURLToPath(new URL('../chat-server/server.mjs',import.meta.url))],{
-    env:{...process.env,PORT:String(port),CHAT_DB:join(dir,'chat.sqlite')},stdio:'inherit'});
+    env:{...process.env,...extraEnv,PORT:String(port),CHAT_DB:join(dir,'chat.sqlite')},stdio:'inherit'});
   for(let i=0;i<100;i++){
     if(proc.exitCode!==null)throw Error('server exited');
     try{if((await fetch(base+'/healthz')).ok)return;}catch{}
@@ -30,9 +31,11 @@ async function stop(){
   if(proc && proc.exitCode===null){const exited=once(proc,'exit');proc.kill();await exited;}
   proc=null;
 }
+let checks=0;
 async function post(path,token,body,status=200){
   const res=await fetch(base+path,{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)});
   assert.equal(res.status,status,path);
+  checks++;
   return res.json();
 }
 const request=(action,...args)=>post('/enrollment/'+action,...args);
@@ -87,5 +90,45 @@ try{
   assert.equal(chat.messages[0].text,'Private');
   assert.equal(chat.rule.minutes,30);
   assert.equal((await detail()).applications.filter(a=>a.state==='active').length,2);
-  console.log('Multi-user invitations: passed');
+  // Age just the two target rooms. The normal server cleanup must archive their applications.
+  const owner=randomUUID(), guest=randomUUID();
+  const fresh=await request('create',owner,{...draft,id:randomUUID()});
+  const body={code:fresh.code,name:'Returning participant'};
+  const roster=async()=> (await request('detail',owner,body)).applications;
+  await request('apply',guest,body);
+  const original=(await roster())[0].id;
+  await request('approve',owner,{...body,application:original});
+  const consent={...body,confirmPlan:true};
+  const old=(await request('confirm',guest,consent)).room;
+  const peerBefore=await post('/'+second.room+'/read',strangers[1],{});
+  await stop();
+  const db=new DatabaseSync(join(dir,'chat.sqlite'));
+  const stale=Date.now()-365*86400000;
+  try{
+    db.prepare("UPDATE rooms SET data=json_set(data,'$.touched',?,'$.rule.until',?) WHERE id IN (?,?)")
+      .run(stale,stale,old,first.room);
+  }finally{db.close();}
+  await start({CLEANUP_INTERVAL_MS:'25'});
+  for(let i=0;i<80;i++){
+    if((await request('status',guest,body)).state==='archived')break;
+    await sleep(25);
+  }
+  assert.equal((await request('status',guest,body)).state,'archived');
+  await post('/'+old+'/read',guest,{},404);
+  await request('apply',guest,{...body,name:''},400);
+  await request('apply',strangers[0],{code,name:'Disabled'},410);
+  const retries=await Promise.all([request('apply',guest,body),request('apply',guest,body)]);
+  assert.ok(retries.every(a=>a.state==='pending' && a.room===null));
+  const pending=await roster();
+  assert.equal(pending.length,1);
+  assert.notEqual(pending[0].id,original);
+  await request('approve',owner,{...body,application:original},404);
+  await request('confirm',guest,consent,409);
+  await request('approve',owner,{...body,application:pending[0].id});
+  const renewed=(await request('confirm',guest,consent)).room;
+  assert.notEqual(renewed,old);
+  assert.equal((await request('apply',guest,body)).room,renewed);
+  assert.equal((await roster()).length,1);
+  assert.deepEqual(await post('/'+second.room+'/read',strangers[1],{}),peerBefore);
+  console.log(checks+' enrollment HTTP checks passed, including archived reapplication');
 }finally{await stop();await rm(dir,{recursive:true,force:true});}

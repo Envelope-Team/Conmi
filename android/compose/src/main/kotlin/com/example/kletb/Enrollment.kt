@@ -244,7 +244,10 @@ private fun termsText(response:JSONObject):String = buildString {
             }
             "active"->Action(word("Открыть чат")){a.enterEnrollmentRoom(r.getString("room"),r.optString("author"))}
             "rejected"->Text(word("Заявка отклонена"))
-            "archived"->Text(word("Переписка завершена"))
+            "archived"->{
+                Text(word("Переписка завершена"))
+                Action(word("Подать заявку повторно"),!busy && terms!=null && name.isNotBlank()){fetch("apply")}
+            }
         }
     }
     if(state in listOf("pending","approved")){

@@ -271,8 +271,11 @@ function enrollment(action,token,b){
   let a=findApplication.get(r.id,token);
   if(!r.enabled && !a)return fail(410,'disabled');
   if(action==='resolve')return ok(terms);
-  if(action==='apply' && !a){
+  if(action==='apply' && (!a || a.state==='archived')){
+    if(!r.enabled)return fail(410,'disabled');
     if(!validName(b.name))return fail(400,'name');
+    // A fresh ID and queue position prevent stale decisions from approving a new application.
+    if(a)db.prepare("DELETE FROM applications WHERE id=? AND state='archived'").run(a.id);
     db.prepare('INSERT INTO applications(id,recruitment,guest,name) VALUES(?,?,?,?)')
       .run(randomUUID(),r.id,token,b.name.trim());
     a=findApplication.get(r.id,token);
