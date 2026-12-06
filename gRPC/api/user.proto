@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package user.v1;
+
+option go_package = "example.com/grpc-demo/api;api";
+
+// Описание нашего сервиса
+service CryptoService {
+
+    rpc CryptoBuy(CryptoBuyRequest)returns(CryptoCheque);
+}
+
+message CryptoBuyRequest {
+    string purchase = 1;
+    string name = 2;
+}
+
+message CryptoCheque{
+    // Адрес для оплаты. Уникален для каждого заказа.
+    string accNumber =1;
+    // Сумма к оплате в минимальных единицах сети (для BTC — сатоши).
+    // Совпадает с суммой, которую сервер ожидает по заказу.
+    int64 price = 2;
+}
