@@ -3,41 +3,60 @@ package cryptowallet
 import (
 	"fmt"
 
-	"crypto/sha256"
-    "github.com/mr-tron/base58"
-    "github.com/btcsuite/btcd/btcutil"
-    "github.com/btcsuite/btcd/btcutil/hdkeychain"
-    "github.com/btcsuite/btcd/chaincfg"
-	ethcrypto "github.com/ethereum/go-ethereum/crypto"
-    //"github.com/tyler-smith/go-bip39"
+	"github.com/btcsuite/btcd/btcutil"
+	"github.com/btcsuite/btcd/btcutil/hdkeychain"
+	"github.com/btcsuite/btcd/chaincfg"
 )
 
-// Wallet выдаёт адреса для оплаты из расширенного ПУБЛИЧНОГО ключа (xpub).
+// Network описывает сеть Bitcoin, в которой работает сервер.
 //
-// Что было не так:
-//   - GetAddr() каждый раз брал индекс 1, и ВСЕ заказы получали один и тот же
-//     биткоин-адрес. Платежи нельзя было отнести к конкретному заказу, а
-//     монитор платежей, который смотрит всю историю адреса, засчитал бы
-//     старый чужой платёж в оплату любого нового заказа. Это бесплатная разблокировка;
-//   - xpub разбирался заново при каждом вызове, ошибки печатались в stdout,
-//     а вызывающий получал пустую строку вместо адреса и показывал её клиенту;
-//   - не проверялось, что в конфигурации лежит именно публичный ключ основной
-//     сети. Если по ошибке положить xprv (приватный ключ), сервер держал бы в
-//     памяти и в env-файле ключ, которым можно потратить все средства.
-//
-// Теперь ключ разбирается и проверяется один раз при старте, а адрес
-// выводится по уникальному индексу, который выдаёт база данных (см. database).
-type Wallet struct {
-	external *hdkeychain.ExtendedKey // ветка m/0 внешних (приёмных) адресов
-    net *chaincfg.Params
+// Раньше сеть была зашита в код в трёх местах (кошелёк, каталог, монитор),
+// проверка «ключ от основной сети» была закомментирована, а README обещал
+// только mainnet. Теперь сеть выбирается одной переменной BTC_NETWORK.
+type Network struct {
+	// Имя сети в базе данных (столбец network). Для testnet4 оставлено
+	// прежнее имя "bitcoin-testnet", чтобы уже созданные заказы остались своими.
+	Name string
+	// Параметры btcd: префиксы адресов и расширенных ключей.
+	Params *chaincfg.Params
+	// Esplora API для проверки платежей.
+	EsploraURL string
 }
 
-// NewBTCWallet проверяет xpub и готовит ветку внешних адресов.
-func NewBTCWallet(xpub string) (*Wallet, error) {
+var networks = map[string]Network{
+	"mainnet":  {Name: "bitcoin-mainnet", Params: &chaincfg.MainNetParams, EsploraURL: "https://blockstream.info/api"},
+	"testnet4": {Name: "bitcoin-testnet", Params: &chaincfg.TestNet4Params, EsploraURL: "https://blockstream.info/testnet4/api"},
+}
+
+// LookupNetwork возвращает сеть по значению BTC_NETWORK. Пустое значение — mainnet.
+func LookupNetwork(name string) (Network, error) {
+	if name == "" {
+		name = "mainnet"
+	}
+	n, ok := networks[name]
+	if !ok {
+		return Network{}, fmt.Errorf("неизвестная сеть %q: допустимы mainnet и testnet4", name)
+	}
+	return n, nil
+}
+
+// Wallet выдаёт адреса для оплаты из расширенного ПУБЛИЧНОГО ключа (xpub/tpub).
+// Ключ разбирается и проверяется один раз при старте, а адрес выводится по
+// уникальному индексу, который выдаёт база данных (см. database).
+type Wallet struct {
+	external *hdkeychain.ExtendedKey // ветка m/0 внешних (приёмных) адресов
+	net      *chaincfg.Params
+}
+
+// NewBTCWallet проверяет ключ и готовит ветку внешних адресов.
+// Принимается только публичный ключ той сети, в которой работает сервер.
+func NewBTCWallet(xpub string, net *chaincfg.Params) (*Wallet, error) {
 	if xpub == "" {
 		return nil, fmt.Errorf("xpub не задан")
 	}
-    Net := &chaincfg.TestNet4Params
+	if net == nil {
+		return nil, fmt.Errorf("сеть не задана")
+	}
 	account, err := hdkeychain.NewKeyFromString(xpub)
 	if err != nil {
 		return nil, fmt.Errorf("xpub не разобран: %w", err)
@@ -47,18 +66,19 @@ func NewBTCWallet(xpub string) (*Wallet, error) {
 	if account.IsPrivate() {
 		return nil, fmt.Errorf("указан приватный ключ (xprv): серверу нужен только xpub")
 	}
-	// Ключ тестовой сети дал бы адреса tb1…, на которые нельзя заплатить в mainnet.
-//	if !account.IsForNet(&chaincfg.MainNetParams) {
-//		return nil, fmt.Errorf("xpub не относится к основной сети Bitcoin")
-//	}
+	// Ключ другой сети дал бы адреса, на которые клиент не сможет заплатить
+	// (например, tb1… вместо bc1…). zpub/vpub тоже не подходят: у них другие префиксы.
+	if !account.IsForNet(net) {
+		return nil, fmt.Errorf("ключ не относится к сети %s: проверьте BTC_NETWORK и xpubBit", net.Name)
+	}
 	external, err := account.Derive(0)
 	if err != nil {
 		return nil, fmt.Errorf("вывод ветки m/0: %w", err)
 	}
-	return &Wallet{external: external,net: Net}, nil
+	return &Wallet{external: external, net: net}, nil
 }
 
-// BTCAddress возвращает P2WPKH-адрес (bc1…) с индексом index в ветке m/0.
+// BTCAddress возвращает P2WPKH-адрес (bc1…/tb1…) с индексом index в ветке m/0.
 // Каждому заказу нужен свой индекс, иначе платежи разных заказов смешаются.
 func (w *Wallet) BTCAddress(index uint32) (string, error) {
 	// Из xpub выводятся только «обычные» (не hardened) индексы: 0 … 2^31-1.
@@ -69,84 +89,14 @@ func (w *Wallet) BTCAddress(index uint32) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return generateBTCAddress(child,w.net)
-}
-
-func generateBTCAddress(
-    child *hdkeychain.ExtendedKey,
-    net *chaincfg.Params,
-) (string, error) {
-
-
-    pub, err := child.ECPubKey()
-    if err != nil {
-        return "", err
-    }
-
-    // P2WPKH: HASH160 сжатого публичного ключа.
-    pubHash := btcutil.Hash160(
-        pub.SerializeCompressed(),
-    )
-
-    address, err := btcutil.NewAddressWitnessPubKeyHash(
-        pubHash,
-        //&chaincfg.MainNetParams,
-        net,
-    )
-    if err != nil {
-        return "", err
-    }
-
-    return address.EncodeAddress(), nil
-}
-
-func generateETHAddress(
-    child *hdkeychain.ExtendedKey,
-) (string, error) {
-
-    pub, err := child.ECPubKey()
-    if err != nil {
-        return "", err
-    }
-
-    ecdsaPub, err := ethcrypto.UnmarshalPubkey(
-        pub.SerializeUncompressed(),
-    )
-    if err != nil {
-        return "", err
-    }
-
-    address := ethcrypto.PubkeyToAddress(*ecdsaPub)
-
-    return address.Hex(), nil
-}
-
-func generateTRONAddress(
-    child *hdkeychain.ExtendedKey,
-) (string, error) {  
-
-    pub, err := child.ECPubKey()
-    if err != nil {
-        return "", err
-    }
-
-    // Несжатый публичный ключ: 65 байт.
-    publicKey := pub.SerializeUncompressed()
-
-    // Удаляем первый байт 0x04.
-    hash := ethcrypto.Keccak256(publicKey[1:])
-
-    // Берём последние 20 байт.
-    payload := append([]byte{0x41}, hash[12:]...)
-
-    // Base58Check checksum.
-    first := sha256.Sum256(payload)
-    second := sha256.Sum256(first[:])
-
-    addressBytes := append(
-        payload,
-        second[:4]...,
-    )
-
-    return base58.Encode(addressBytes), nil
+	pub, err := child.ECPubKey()
+	if err != nil {
+		return "", err
+	}
+	// P2WPKH: HASH160 сжатого публичного ключа.
+	address, err := btcutil.NewAddressWitnessPubKeyHash(btcutil.Hash160(pub.SerializeCompressed()), w.net)
+	if err != nil {
+		return "", err
+	}
+	return address.EncodeAddress(), nil
 }

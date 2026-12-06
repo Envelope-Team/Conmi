@@ -1,16 +1,16 @@
 package eventsearch
 
 import (
-    //"fmt"
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"strconv"
 	"time"
-	"sync"
 
+	"Server/cryptowallet/bitcoinmonitor"
 	"Server/database"
 	"Server/logging"
-	"Server/cryptowallet/bitcoinmonitor"
 )
 
 type EventType string
@@ -18,7 +18,6 @@ type EventType string
 const (
 	EventNewOrder EventType = "NewOrder"
 	EventNewEdit  EventType = "NewEdit"
-	//EventCheckOrder EventType = "CheckOrder"
 )
 
 // Result — ответ обработчика на событие.
@@ -26,13 +25,9 @@ type Result struct {
 	Order database.Order
 	Err   error
 }
-// Event — событие для обработчика.
-//
-// Reply — канал, в который обработчик вернёт результат. Раньше событие
-// отправлялось «вслепую»: gRPC-метод возвращал клиенту чек сразу, не дожидаясь
-// записи заказа. Если запись падала (а с захардкоженным OrderID "2" так
-// случалось на каждом заказе после первого), клиент платил по заказу, которого
-// нет в базе. Теперь вызывающий ждёт ответа и выдаёт чек только после успешной записи.
+
+// Event — событие для обработчика. В Reply обработчик вернёт результат;
+// вызывающий выдаёт чек только после успешной записи заказа в базу.
 type Event struct {
 	Type   EventType
 	UserID string
@@ -40,27 +35,50 @@ type Event struct {
 	Reply  chan<- Result
 }
 
-// ErrBusy — очередь событий заполнена.
-var ErrBusy = errors.New("event queue is full")
+var (
+	// ErrBusy — очередь событий заполнена.
+	ErrBusy = errors.New("event queue is full")
+	// ErrTooManyOrders — открытых заказов больше, чем MaxOpenOrders.
+	ErrTooManyOrders = errors.New("too many open orders")
+)
+
+// Store — то, что обработчику нужно от базы данных (*database.Store).
+type Store interface {
+	CreateOrderWithAddress(ctx context.Context, o database.Order, derive func(uint32) (string, error)) (database.Order, error)
+	FindOpenOrder(ctx context.Context, userID, network, asset, amountAtomic string) (*database.Order, error)
+	CountOpenOrders(ctx context.Context, network string) (int64, error)
+	ListWaitingOrders(ctx context.Context, network string) ([]database.Order, error)
+	SavePayment(ctx context.Context, p database.Payment) (int64, error)
+	UpdateOrderStatus(ctx context.Context, orderID, status string) error
+	ExpireOrders(ctx context.Context, network string, ttl time.Duration) (int64, error)
+}
+
+// Scanner — то, что обработчику нужно от монитора (*bitcoinmonitor.Monitor).
+type Scanner interface {
+	TipHeight(ctx context.Context) (int64, error)
+	ScanAddress(ctx context.Context, address string, tipHeight int64) ([]bitcoinmonitor.Payment, error)
+}
+
+// Options — настройки обработчика и монитора платежей.
+type Options struct {
+	// Сеть, заказы которой отслеживаются (cryptowallet.Network.Name).
+	Network string
+	// Предел открытых заказов. Каждый заказ расходует новый адрес кошелька;
+	// неоплаченные адреса подряд выходят за gap limit кошелька продавца, и
+	// он перестаёт видеть поступления. Предел также ограничивает число
+	// запросов к Esplora на каждом проходе.
+	MaxOpenOrders int64
+	// Через сколько неоплаченный заказ становится expired.
+	OrderTTL time.Duration
+	// Как часто проверять адреса открытых заказов.
+	ScanInterval time.Duration
+}
 
 type EventHandler struct {
 	events chan Event
 	derive func(index uint32) (string, error)
-}
-
-var q *Queue
-var prevLines int
-
-type Queue struct {
-    mu    sync.Mutex
-    cond  *sync.Cond
-    Orders []bitcoinmonitor.WatchedAddress
-}
-
-func NewQueue() *Queue {
-    q := &Queue{}
-    q.cond = sync.NewCond(&q.mu)
-    return q
+	db     Store
+	opt    Options
 }
 
 // NewEventHandler создаёт обработчик. derive выводит адрес оплаты по индексу
@@ -72,13 +90,8 @@ func NewEventHandler(derive func(index uint32) (string, error)) *EventHandler {
 	}
 }
 
-// Publish ставит событие в очередь.
-//
-// Раньше метод назывался Publush и при полной очереди (100 событий)
-// блокировался навсегда. Медленная база или поток запросов вешали все
-// gRPC-вызовы, а заодно горутины и память сервера. Теперь при полной очереди
-// сразу возвращается ErrBusy (клиент получит Unavailable и повторит запрос
-// позже), а при отмене запроса — ctx.Err().
+// Publish ставит событие в очередь. При полной очереди сразу возвращает
+// ErrBusy (клиент получит Unavailable), при отмене запроса — ctx.Err().
 func (e *EventHandler) Publish(ctx context.Context, event Event) error {
 	select {
 	case e.events <- event:
@@ -90,57 +103,44 @@ func (e *EventHandler) Publish(ctx context.Context, event Event) error {
 	}
 }
 
-// Start запускает обработчик событий. Он останавливается при отмене ctx.
-func (e *EventHandler) Start(ctx context.Context, db *database.Store,m *bitcoinmonitor.Monitor) {
-    q = NewQueue()
-    prevLines = 0
-    go verification(m,ctx)
+// Start запускает обработчик событий и монитор платежей. Обе горутины
+// останавливаются при отмене ctx.
+func (e *EventHandler) Start(ctx context.Context, db Store, m Scanner, opt Options) error {
+	if db == nil || m == nil || opt.Network == "" || opt.MaxOpenOrders < 1 ||
+		opt.OrderTTL <= 0 || opt.ScanInterval <= 0 {
+		return fmt.Errorf("eventsearch: неполная конфигурация")
+	}
+	e.db, e.opt = db, opt
+	go e.watch(ctx, m)
 	go func() {
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case event,ok := <-e.events:
-				if !ok {
-                    return
-                }
-				e.handle(ctx, db, event)
+			case event := <-e.events:
+				e.handle(ctx, event)
 			}
 		}
 	}()
+	return nil
 }
 
-func (e *EventHandler) handle(ctx context.Context, db *database.Store, event Event) {
+// handle обрабатывает события строго по одному, поэтому проверка открытых
+// заказов и создание нового не гонятся друг с другом.
+func (e *EventHandler) handle(ctx context.Context, event Event) {
 	var result Result
-	//var orders []bitcoinmonitor.WatchedAddress
-	
-//переместить верификацию из обработчика
-	
 	switch event.Type {
 	case EventNewOrder:
 		order, ok := event.Data.(database.Order)
 		if !ok {
-			// Раньше здесь вызывался fmt.Errorf, результат которого никуда не
-			// попадал (go vet: "result of fmt.Errorf call not used"), и ошибка
-			// терялась бесследно.
 			result.Err = errors.New("invalid event data type")
 			log.Printf("NewOrder: неожиданный тип данных %T", event.Data)
 			break
 		}
-		created, err := db.CreateOrderWithAddress(ctx, order, e.derive)
-		if err != nil {
-            str:="Ошибка создания заказа %s: %v"+ order.OrderID
-			logging.WriteLog(err,str)
+		result.Order, result.Err = e.createOrder(ctx, order)
+		if result.Err != nil && !errors.Is(result.Err, ErrTooManyOrders) {
+			logging.WriteLog(result.Err, "Ошибка создания заказа "+order.OrderID)
 		}
-		result = Result{Order: created, Err: err}
-	    addrs:=bitcoinmonitor.WatchedAddress{
-			Address: created.Address,
-			OrderID: created.OrderID,
-		}
-        q.mu.Lock()
-		q.Orders= append(q.Orders,addrs)
-        q.cond.Signal()
-        q.mu.Unlock()
 	default:
 		result.Err = errors.New("unknown event type")
 	}
@@ -148,31 +148,127 @@ func (e *EventHandler) handle(ctx context.Context, db *database.Store, event Eve
 		// Reply создаётся с буфером 1, поэтому отправка не блокирует
 		// обработчик, даже если вызывающий уже не ждёт (истёк таймаут).
 		select {
-		case event.Reply <- result:		
+		case event.Reply <- result:
 		default:
 		}
 	}
 }
-//Функция постоянной проверки адресов
-//В горутине обновщяет историю ордеров раз в 5 секунд
-func verification(m *bitcoinmonitor.Monitor,ctx context.Context){
-        q.mu.Lock()
 
-        // Ждём, пока появятся заказы
-        for len(q.Orders) == 0 {
-            q.cond.Wait()
-        }
-		q.mu.Unlock()
-//запускаем цикл,проверяющий заказы раз в 5 секунд и выводящий логи в терминал
-	    ticker := time.NewTicker(5 * time.Second)
-	    defer ticker.Stop()
-	    for range ticker.C{
-            Payment,err:=m.Scan(ctx,q.Orders)
-			if err !=nil{
-                logging.WriteLog(err,"Ошибка скана платежей:")
-//Убрал return,потому что при временом отключении интернета сервер уже никогда проверять платежи не будет
-			}
-            
-            prevLines=logging.WriteScanLog(Payment,&q.Orders,prevLines)
+func (e *EventHandler) createOrder(ctx context.Context, order database.Order) (database.Order, error) {
+	// Повторный запрос того же товара тем же пользователем получает прежний
+	// открытый заказ и прежний адрес, а не расходует новый индекс кошелька.
+	existing, err := e.db.FindOpenOrder(ctx, order.UserID, order.Network, order.Asset, order.ExpectedAmountAtomic)
+	if err != nil {
+		return database.Order{}, fmt.Errorf("find open order: %w", err)
+	}
+	if existing != nil {
+		return *existing, nil
+	}
+	n, err := e.db.CountOpenOrders(ctx, order.Network)
+	if err != nil {
+		return database.Order{}, fmt.Errorf("count open orders: %w", err)
+	}
+	if n >= e.opt.MaxOpenOrders {
+		return database.Order{}, ErrTooManyOrders
+	}
+	return e.db.CreateOrderWithAddress(ctx, order, e.derive)
+}
+
+// watch проверяет платежи сразу при старте, а затем раз в ScanInterval.
+func (e *EventHandler) watch(ctx context.Context, m Scanner) {
+	ticker := time.NewTicker(e.opt.ScanInterval)
+	defer ticker.Stop()
+	for {
+		e.scanOnce(ctx, m)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
+	}
+}
+
+// scanOnce — один проход монитора.
+//
+// Раньше открытые заказы хранились в срезе в памяти без блокировки (гонка с
+// обработчиком), терялись при перезапуске, а результат проверки только
+// печатался в терминал: статус заказа в базе не менялся никогда. Платёж
+// сопоставлялся с заказом по индексу в другом срезе, из-за чего второй
+// перевод на один адрес ронял сервер (index out of range).
+//
+// Теперь источник правды — база: каждый проход берёт открытые заказы, для
+// каждого проверяет его собственный адрес, сохраняет найденные выходы в
+// payment_transactions и обновляет статус заказа.
+func (e *EventHandler) scanOnce(ctx context.Context, m Scanner) {
+	defer func() {
+		// Истечение — после проверки адресов: заказ, оплату которого только
+		// что нашли, уже не в статусе waiting и не истечёт.
+		if ctx.Err() != nil {
+			return
+		}
+		n, err := e.db.ExpireOrders(ctx, e.opt.Network, e.opt.OrderTTL)
+		if err != nil {
+			logging.WriteLog(err, "Ошибка истечения заказов")
+		} else if n > 0 {
+			log.Printf("Монитор: истёк срок у %d заказов", n)
+		}
+	}()
+
+	orders, err := e.db.ListWaitingOrders(ctx, e.opt.Network)
+	if err != nil {
+		logging.WriteLog(err, "Ошибка чтения открытых заказов")
+		return
+	}
+	if len(orders) == 0 {
+		return
+	}
+	tip, err := m.TipHeight(ctx)
+	if err != nil {
+		logging.WriteLog(err, "Ошибка получения высоты блокчейна")
+		return
+	}
+	for _, order := range orders {
+		if ctx.Err() != nil {
+			return
+		}
+		// Ошибка по одному адресу не прерывает проверку остальных.
+		if err := e.checkOrder(ctx, m, order, tip); err != nil {
+			logging.WriteLog(err, "Ошибка проверки заказа "+order.OrderID)
+		}
+	}
+}
+
+func (e *EventHandler) checkOrder(ctx context.Context, m Scanner, order database.Order, tip int64) error {
+	expected, err := strconv.ParseInt(order.ExpectedAmountAtomic, 10, 64)
+	if err != nil {
+		return fmt.Errorf("expected amount %q: %w", order.ExpectedAmountAtomic, err)
+	}
+	payments, err := m.ScanAddress(ctx, order.Address, tip)
+	if err != nil {
+		return err
+	}
+	for _, p := range payments {
+		if _, err := e.db.SavePayment(ctx, database.Payment{
+			Network:       order.Network,
+			TxID:          p.TxID,
+			EventIndex:    int64(p.Vout),
+			OrderID:       order.OrderID,
+			Address:       p.Address,
+			AmountAtomic:  strconv.FormatInt(p.AmountSatoshi, 10),
+			Confirmations: p.Confirmations,
+			BlockHeight:   p.BlockHeight,
+			Status:        string(p.Status),
+		}); err != nil {
+			return fmt.Errorf("save payment %s:%d: %w", p.TxID, p.Vout, err)
+		}
+	}
+	status := bitcoinmonitor.OrderStatus(payments, expected)
+	if status == order.Status {
+		return nil
+	}
+	if err := e.db.UpdateOrderStatus(ctx, order.OrderID, status); err != nil {
+		return err
+	}
+	log.Printf("Монитор: заказ %s: %s → %s", order.OrderID, order.Status, status)
+	return nil
 }

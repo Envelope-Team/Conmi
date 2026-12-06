@@ -59,11 +59,14 @@ func TestAuthInterceptor(t *testing.T) {
 func TestStartRefusesUnsafeConfig(t *testing.T) {
 	h := eventsearch.NewEventHandler(nil)
 	ctx := context.Background()
-	if err := Start(ctx, Config{Addr: "127.0.0.1:0", Token: "short"}, h); err == nil {
+	if err := Start(ctx, Config{Addr: "127.0.0.1:0", Token: "short", Network: "bitcoin-mainnet"}, h); err == nil {
 		t.Fatal("short token must be rejected")
 	}
-	if err := Start(ctx, Config{Addr: "0.0.0.0:0", Token: strings.Repeat("x", 32)}, h); err == nil {
+	if err := Start(ctx, Config{Addr: "0.0.0.0:0", Token: strings.Repeat("x", 32), Network: "bitcoin-mainnet"}, h); err == nil {
 		t.Fatal("public address without TLS must be rejected")
+	}
+	if err := Start(ctx, Config{Addr: "127.0.0.1:0", Token: strings.Repeat("x", 32)}, h); err == nil {
+		t.Fatal("missing network must be rejected")
 	}
 }
 

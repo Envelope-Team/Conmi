@@ -37,6 +37,8 @@ type Config struct {
 	// Сертификат и ключ TLS. Раньше соединение шло открытым текстом. Без TLS
 	// сервер теперь соглашается слушать только loopback.
 	TLSCert, TLSKey string
+	// Сеть заказов (cryptowallet.Network.Name), например "bitcoin-mainnet".
+	Network string
 }
 
 // Каталог товаров. Цена определяется ТОЛЬКО на сервере.
@@ -44,18 +46,20 @@ type Config struct {
 // цена 5, а в заказ записывалось 100000 сатоши: клиент видел одну сумму, а
 // система ждала другую. Теперь неизвестный товар отклоняется, а в ответе та же
 // сумма, что и в заказе, в сатоши.
+// Сеть заказа задаётся конфигурацией сервера (BTC_NETWORK), а не каталогом.
 type product struct {
-	Network, Asset string
-	AmountAtomic   int64 // сумма в минимальных единицах (сатоши)
+	Asset        string
+	AmountAtomic int64 // сумма в минимальных единицах (сатоши)
 }
 
 var catalog = map[string]product{
-	"Подписка": {Network: "bitcoin-testnet", Asset: "BTC", AmountAtomic: 2000},
+	"Подписка": {Asset: "BTC", AmountAtomic: 2000},
 }
 
 type userServer struct {
 	api.UnimplementedCryptoServiceServer
 	eventHandler *eventsearch.EventHandler
+	network      string
 }
 
 // Проверка идентификатора пользователя: 1–128 символов UTF-8 без управляющих
@@ -107,7 +111,7 @@ func (s *userServer) CryptoBuy(ctx context.Context, req *api.CryptoBuyRequest) (
 		Data: database.Order{
 			OrderID:              orderID,
 			UserID:               userID,
-			Network:              item.Network,
+			Network:              s.network,
 			Asset:                item.Asset,
 			ExpectedAmountAtomic: fmt.Sprint(item.AmountAtomic),
 		},
@@ -124,12 +128,15 @@ func (s *userServer) CryptoBuy(ctx context.Context, req *api.CryptoBuyRequest) (
 	// Чек отдаём только после того, как заказ действительно сохранён в базе.
 	select {
 	case res := <-reply:
+		if errors.Is(res.Err, eventsearch.ErrTooManyOrders) {
+			return nil, status.Error(codes.ResourceExhausted, "too many open orders, retry later")
+		}
 		if res.Err != nil {
 			// Подробности ошибки (SQL, адреса) клиенту не раскрываем, они в логе сервера.
 			return nil, status.Error(codes.Internal, "order was not created")
 		}
 		// В лог пишем только ID заказа, без имени пользователя (персональные данные).
-		log.Printf("CryptoBuy: создан заказ %s", res.Order.OrderID)
+		log.Printf("CryptoBuy: выдан заказ %s", res.Order.OrderID)
 		return &api.CryptoCheque{AccNumber: res.Order.Address, Price: item.AmountAtomic}, nil
 	case <-ctx.Done():
 		return nil, status.FromContextError(ctx.Err()).Err()
@@ -167,6 +174,9 @@ func Start(ctx context.Context, cfg Config, e *eventsearch.EventHandler) error {
 	if len(cfg.Token) < 32 {
 		return errors.New("GRPC_TOKEN должен быть не короче 32 символов")
 	}
+	if cfg.Network == "" {
+		return errors.New("сеть заказов не задана")
+	}
 	useTLS := cfg.TLSCert != "" || cfg.TLSKey != ""
 	if !useTLS && !isLoopback(cfg.Addr) {
 		return fmt.Errorf("адрес %s доступен из сети: задайте GRPC_TLS_CERT и GRPC_TLS_KEY или слушайте 127.0.0.1", cfg.Addr)
@@ -190,7 +200,7 @@ func Start(ctx context.Context, cfg Config, e *eventsearch.EventHandler) error {
 		return fmt.Errorf("прослушивание %s: %w", cfg.Addr, err)
 	}
 	grpcServer := grpc.NewServer(opts...)
-	api.RegisterCryptoServiceServer(grpcServer, &userServer{eventHandler: e})
+	api.RegisterCryptoServiceServer(grpcServer, &userServer{eventHandler: e, network: cfg.Network})
 	// Корректная остановка по сигналу: дожидаемся завершения текущих запросов.
 	go func() {
 		<-ctx.Done()

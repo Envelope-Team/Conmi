@@ -277,6 +277,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 
 		`CREATE INDEX IF NOT EXISTS idx_transactions_order
 		 ON payment_transactions(order_id)`,
+
+		`CREATE INDEX IF NOT EXISTS idx_orders_user
+		 ON payment_orders(user_id, status)`,
 	}
 
 	for _, query := range indexes {
@@ -398,97 +401,127 @@ func (s *Store) GetOrder(
 ) (*Order, error) {
 
 	var o Order
-
-	query := `
-	SELECT
-		order_id,
-		user_id,
-		network,
-		asset,
-		address,
-		expected_amount_atomic::TEXT,
-		status,
-		created_at,
-		updated_at
+	err := scanOrder(s.pool.QueryRow(ctx, `SELECT `+orderColumns+`
 	FROM payment_orders
-	WHERE order_id = $1
-	`
+	WHERE order_id = $1`, orderID), &o)
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
 
-	err := s.pool.QueryRow(
-		ctx,
-		query,
-		orderID,
-	).Scan(
+// Статусы, при которых заказ ещё ждёт денег и его адрес нужно проверять.
+// underpaid тоже здесь: недостающую сумму можно доплатить.
+const openStatuses = `('waiting', 'detected', 'confirming', 'underpaid')`
+
+const orderColumns = `
+	order_id,
+	user_id,
+	network,
+	asset,
+	address,
+	expected_amount_atomic::TEXT,
+	COALESCE(derivation_index, 0),
+	status,
+	created_at,
+	updated_at`
+
+func scanOrder(row pgx.Row, o *Order) error {
+	return row.Scan(
 		&o.OrderID,
 		&o.UserID,
 		&o.Network,
 		&o.Asset,
 		&o.Address,
 		&o.ExpectedAmountAtomic,
+		&o.DerivationIndex,
 		&o.Status,
 		&o.CreatedAt,
 		&o.UpdatedAt,
 	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return &o, nil
 }
 
-// Получение всех заказов, ожидающих оплаты
-// или находящихся в процессе проверки.
+// ListWaitingOrders возвращает открытые заказы сети network (см. openStatuses).
+// Монитор платежей берёт список отсюда на каждом проходе, поэтому после
+// перезапуска сервера отслеживание продолжается. Раньше очередь жила только
+// в памяти и терялась при перезапуске.
 func (s *Store) ListWaitingOrders(
 	ctx context.Context,
+	network string,
 ) ([]Order, error) {
 
-	query := `
-	SELECT
-		order_id,
-		user_id,
-		network,
-		asset,
-		address,
-		expected_amount_atomic::TEXT,
-		status,
-		created_at,
-		updated_at
+	rows, err := s.pool.Query(ctx, `SELECT `+orderColumns+`
 	FROM payment_orders
-	WHERE status IN ('waiting', 'detected', 'confirming')
-	ORDER BY created_at
-	`
-
-	rows, err := s.pool.Query(ctx, query)
+	WHERE network = $1 AND status IN `+openStatuses+`
+	ORDER BY created_at`, network)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	var orders []Order
-
 	for rows.Next() {
 		var o Order
-
-		err := rows.Scan(
-			&o.OrderID,
-			&o.UserID,
-			&o.Network,
-			&o.Asset,
-			&o.Address,
-			&o.ExpectedAmountAtomic,
-			&o.Status,
-			&o.CreatedAt,
-			&o.UpdatedAt,
-		)
-		if err != nil {
+		if err := scanOrder(rows, &o); err != nil {
 			return nil, err
 		}
-
 		orders = append(orders, o)
 	}
-
 	return orders, rows.Err()
+}
+
+// FindOpenOrder возвращает открытый заказ пользователя на ту же сумму, если
+// он есть, иначе (nil, nil). Повторный запрос того же товара получает прежний
+// адрес, а не расходует новый индекс.
+func (s *Store) FindOpenOrder(
+	ctx context.Context,
+	userID, network, asset, amountAtomic string,
+) (*Order, error) {
+
+	amount, err := parseAtomic(amountAtomic)
+	if err != nil {
+		return nil, err
+	}
+	var o Order
+	err = scanOrder(s.pool.QueryRow(ctx, `SELECT `+orderColumns+`
+	FROM payment_orders
+	WHERE user_id = $1 AND network = $2 AND asset = $3
+		AND expected_amount_atomic = $4 AND status IN `+openStatuses+`
+	ORDER BY created_at DESC
+	LIMIT 1`, userID, network, asset, amount), &o)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+// CountOpenOrders возвращает число открытых заказов сети network.
+func (s *Store) CountOpenOrders(ctx context.Context, network string) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM payment_orders
+	WHERE network = $1 AND status IN `+openStatuses, network).Scan(&n)
+	return n, err
+}
+
+// ExpireOrders переводит в expired заказы, по которым за ttl не пришла полная
+// сумма (waiting и underpaid). Заказы с найденной полной суммой (detected,
+// confirming) не истекают никогда. Возвращает число истёкших заказов.
+func (s *Store) ExpireOrders(ctx context.Context, network string, ttl time.Duration) (int64, error) {
+	if ttl <= 0 {
+		return 0, fmt.Errorf("ttl must be positive")
+	}
+	res, err := s.pool.Exec(ctx, `UPDATE payment_orders
+	SET status = 'expired', updated_at = NOW()
+	WHERE network = $1 AND status IN ('waiting', 'underpaid')
+		AND created_at < NOW() - make_interval(secs => $2)`,
+		network, ttl.Seconds())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected(), nil
 }
 
 // Изменение статуса заказа.

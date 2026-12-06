@@ -8,13 +8,13 @@
 package main
 
 import (
-//"fmt"
+	//"fmt"
+	api "Server/api"
 	"context"
+	"github.com/joho/godotenv"
 	"log"
 	"os"
 	"time"
-    "github.com/joho/godotenv"
-	api "Server/api"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -43,7 +43,7 @@ func main() {
 	defer cancel()
 	// Сервер требует токен в заголовке authorization.
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("GRPC_TOKEN"))
-   //fmt.Println(os.Getenv("GRPC_TOKEN"))
+	//fmt.Println(os.Getenv("GRPC_TOKEN"))
 	response, err := api.NewCryptoServiceClient(conn).CryptoBuy(ctx, &api.CryptoBuyRequest{
 		Purchase: "Подписка",
 		Name:     "test-user",

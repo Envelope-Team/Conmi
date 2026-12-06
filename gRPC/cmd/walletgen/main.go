@@ -1,4 +1,10 @@
-
+// Генератор тестовых кошельков Testnet4 (покупатель и продавец).
+//
+//	go run ./cmd/walletgen [файл]
+//
+// В файл пишутся seed-фразы. Он в .gitignore (wallets_*.txt): раньше такой
+// файл попал в репозиторий, и эти seed-фразы навсегда остались в истории git.
+// Не используйте сгенерированные здесь ключи в основной сети.
 package main
 
 import (
@@ -42,7 +48,7 @@ func main() {
 
 	// Можно передать другое имя файла аргументом.
 	if len(os.Args) > 2 {
-		fmt.Println("Usage: go run . [output_file]")
+		fmt.Println("Usage: go run ./cmd/walletgen [output_file]")
 		os.Exit(2)
 	}
 
@@ -92,8 +98,8 @@ func generateWallets() (*Wallets, error) {
 	}
 
 	return &Wallets{
-		Buyer:     buyer,
-		Seller:    seller,
+		Buyer:      buyer,
+		Seller:     seller,
 		SellerXPub: sellerXPub,
 	}, nil
 }
@@ -322,4 +328,3 @@ func wipe(data []byte) {
 		data[i] = 0
 	}
 }
-

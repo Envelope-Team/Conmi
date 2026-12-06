@@ -42,3 +42,8 @@ backup*/
 # Собранные бинарники Go (go build в gRPC/ создаёт файл с именем модуля Server).
 gRPC/Server
 gRPC/client
+
+# Платёжный сервер: файлы генератора тестовых кошельков (seed-фразы) и логи.
+wallets_*.txt
+gRPC/logs/
+gRPC/logging/logs/
