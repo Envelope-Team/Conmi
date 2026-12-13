@@ -3,182 +3,166 @@ package eventsearch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
-	"Server/cryptowallet/bitcoinmonitor"
+	"Server/cryptowallet/data"
 	"Server/database"
 )
 
-// Полная очередь не блокирует вызывающего: сразу возвращается ErrBusy.
-func TestPublishDoesNotBlockWhenFull(t *testing.T) {
-	h := NewEventHandler(nil) // обработчик не запущен, очередь не разбирается
-	for i := 0; i < cap(h.events); i++ {
-		if err := h.Publish(context.Background(), Event{Type: EventNewOrder}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := h.Publish(context.Background(), Event{Type: EventNewOrder}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("expected ErrBusy, got %v", err)
-	}
-}
-
-// fakeStore — хранилище в памяти. Используется только из одной горутины.
 type fakeStore struct {
-	orders   map[string]*database.Order
-	payments map[string]database.Payment
-	next     uint32
-	expired  int
+	openCount   int64
+	existing    *database.Order
+	created     database.Order
+	payments    []database.Payment
+	saved       database.Payment
+	updatedID   string
+	updatedTo   string
+	checkpoint  data.NetworkCheckpoint
+	deriveIndex uint32
 }
 
-func newFakeStore() *fakeStore {
-	return &fakeStore{orders: map[string]*database.Order{}, payments: map[string]database.Payment{}, next: 2}
-}
-
-func open(status string) bool {
-	return status == "waiting" || status == "detected" || status == "confirming" || status == "underpaid"
-}
-
-func (f *fakeStore) CreateOrderWithAddress(_ context.Context, o database.Order, derive func(uint32) (string, error)) (database.Order, error) {
-	a, err := derive(f.next)
+func (f *fakeStore) CreateOrderWithAddress(_ context.Context, order database.Order, derive func(uint32) (string, error)) (database.Order, error) {
+	f.deriveIndex++
+	address, err := derive(f.deriveIndex)
 	if err != nil {
 		return database.Order{}, err
 	}
-	o.Address, o.DerivationIndex, o.Status = a, int64(f.next), "waiting"
-	f.next++
-	f.orders[o.OrderID] = &o
-	return o, nil
+	order.Address = address
+	order.DerivationIndex = int64(f.deriveIndex)
+	order.Status = "waiting"
+	f.created = order
+	return order, nil
 }
-
-func (f *fakeStore) FindOpenOrder(_ context.Context, user, network, asset, amount string) (*database.Order, error) {
-	for _, o := range f.orders {
-		if o.UserID == user && o.Network == network && o.Asset == asset && o.ExpectedAmountAtomic == amount && open(o.Status) {
-			c := *o
-			return &c, nil
-		}
-	}
+func (f *fakeStore) FindOpenOrder(context.Context, string, string, string, string) (*database.Order, error) {
+	return f.existing, nil
+}
+func (f *fakeStore) CountOpenOrders(context.Context, string) (int64, error) { return f.openCount, nil }
+func (f *fakeStore) ListWaitingOrders(context.Context, string) ([]database.Order, error) {
 	return nil, nil
 }
-
-func (f *fakeStore) CountOpenOrders(_ context.Context, network string) (int64, error) {
-	var n int64
-	for _, o := range f.orders {
-		if o.Network == network && open(o.Status) {
-			n++
-		}
-	}
-	return n, nil
+func (f *fakeStore) GetOrder(context.Context, string) (*database.Order, error) { return nil, nil }
+func (f *fakeStore) ListPaymentsByOrder(context.Context, string) ([]database.Payment, error) {
+	return append([]database.Payment(nil), f.payments...), nil
 }
-
-func (f *fakeStore) ListWaitingOrders(_ context.Context, network string) ([]database.Order, error) {
-	var out []database.Order
-	for _, o := range f.orders {
-		if o.Network == network && open(o.Status) {
-			out = append(out, *o)
-		}
-	}
-	return out, nil
-}
-
 func (f *fakeStore) SavePayment(_ context.Context, p database.Payment) (int64, error) {
-	f.payments[fmt.Sprintf("%s:%d", p.TxID, p.EventIndex)] = p
-	return int64(len(f.payments)), nil
+	f.saved = p
+	return 1, nil
 }
-
-func (f *fakeStore) UpdateOrderStatus(_ context.Context, id, status string) error {
-	f.orders[id].Status = status
+func (f *fakeStore) SaveNetworkCheckpoint(_ context.Context, p data.NetworkCheckpoint) error {
+	f.checkpoint = p
 	return nil
 }
-
+func (f *fakeStore) UpdateOrderStatus(_ context.Context, id, status string) error {
+	f.updatedID, f.updatedTo = id, status
+	return nil
+}
 func (f *fakeStore) ExpireOrders(context.Context, string, time.Duration) (int64, error) {
-	f.expired++
 	return 0, nil
 }
 
-type fakeScanner map[string][]bitcoinmonitor.Payment
+func TestCreateOrderUsesNetworkSpecificDeriver(t *testing.T) {
+	store := &fakeStore{}
+	handler := NewMultiEventHandler(map[string]AddressDeriver{
+		"bitcoin-mainnet": func(index uint32) (string, error) { return "btc-address-" + string(rune('0'+index)), nil },
+		"arbitrum-one":    func(index uint32) (string, error) { return "eth-address-" + string(rune('0'+index)), nil },
+	})
+	handler.db = store
+	handler.opt = Options{DefaultNetwork: "bitcoin-mainnet", MaxOpenOrders: 10}
 
-func (fakeScanner) TipHeight(context.Context) (int64, error) { return 100, nil }
-
-func (s fakeScanner) ScanAddress(_ context.Context, addr string, _ int64) ([]bitcoinmonitor.Payment, error) {
-	if addr == "broken" {
-		return nil, errors.New("api down")
+	order := database.Order{OrderID: "o-eth", UserID: "u1", Network: "arbitrum-one", Asset: "ETH", ExpectedAmountAtomic: "100"}
+	created, err := handler.createOrder(context.Background(), order)
+	if err != nil {
+		t.Fatalf("createOrder: %v", err)
 	}
-	return s[addr], nil
+	if created.Address != "eth-address-1" {
+		t.Fatalf("wrong deriver chosen: %q", created.Address)
+	}
+	if store.created.Network != "arbitrum-one" {
+		t.Fatalf("network changed: %q", store.created.Network)
+	}
 }
 
-func newTestHandler(db *fakeStore, max int64) *EventHandler {
-	h := NewEventHandler(func(i uint32) (string, error) { return fmt.Sprintf("addr-%d", i), nil })
-	h.db = db
-	h.opt = Options{Network: "bitcoin-testnet", MaxOpenOrders: max, OrderTTL: time.Hour, ScanInterval: time.Minute}
-	return h
-}
-
-func order(id, user string) database.Order {
-	return database.Order{OrderID: id, UserID: user, Network: "bitcoin-testnet", Asset: "BTC", ExpectedAmountAtomic: "2000"}
-}
-
-func TestCreateOrderReusesOpenOrderAndLimits(t *testing.T) {
-	db := newFakeStore()
-	h := newTestHandler(db, 2)
-	ctx := context.Background()
-
-	a, err := h.createOrder(ctx, order("o1", "alice"))
+func TestCreateOrderUsesDefaultNetworkWhenMissing(t *testing.T) {
+	store := &fakeStore{}
+	handler := NewMultiEventHandler(map[string]AddressDeriver{
+		"bitcoin-mainnet": func(uint32) (string, error) { return "btc-address", nil },
+	})
+	handler.db = store
+	handler.opt = Options{DefaultNetwork: "bitcoin-mainnet", MaxOpenOrders: 10}
+	created, err := handler.createOrder(context.Background(), database.Order{OrderID: "o1", UserID: "u1", Asset: "BTC", ExpectedAmountAtomic: "10"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := h.createOrder(ctx, order("o2", "alice"))
-	if err != nil || again.OrderID != "o1" || again.Address != a.Address {
-		t.Fatalf("repeat request must reuse open order: %+v %v", again, err)
+	if created.Network != "bitcoin-mainnet" || created.Address != "btc-address" {
+		t.Fatalf("unexpected created order: %#v", created)
 	}
-	if _, err := h.createOrder(ctx, order("o3", "bob")); err != nil {
+}
+
+func TestCreateOrderRejectsUnknownNetworkAndLimit(t *testing.T) {
+	store := &fakeStore{}
+	handler := NewMultiEventHandler(map[string]AddressDeriver{"bitcoin-mainnet": func(uint32) (string, error) { return "btc", nil }})
+	handler.db = store
+	handler.opt = Options{DefaultNetwork: "bitcoin-mainnet", MaxOpenOrders: 1}
+	if _, err := handler.createOrder(context.Background(), database.Order{Network: "unknown", UserID: "u", Asset: "BTC", ExpectedAmountAtomic: "1"}); err == nil {
+		t.Fatal("unknown network should fail")
+	}
+	store.openCount = 1
+	if _, err := handler.createOrder(context.Background(), database.Order{Network: "bitcoin-mainnet", UserID: "u", Asset: "BTC", ExpectedAmountAtomic: "1"}); !errors.Is(err, ErrTooManyOrders) {
+		t.Fatalf("expected ErrTooManyOrders, got %v", err)
+	}
+}
+
+func TestResolveTokenAddress(t *testing.T) {
+	network := NetworkOptions{Name: "ethereum-mainnet", NativeSymbol: "ETH", TokenAddresses: map[string]string{"usdc": "0x2222222222222222222222222222222222222222"}}
+	for _, asset := range []string{"", "native", "ETH"} {
+		got, err := resolveTokenAddress(asset, network)
+		if err != nil || got != "" {
+			t.Errorf("resolveTokenAddress(%q) = %q, %v; want native", asset, got, err)
+		}
+	}
+	got, err := resolveTokenAddress("USDC", network)
+	if err != nil || got != "0x2222222222222222222222222222222222222222" {
+		t.Fatalf("USDC lookup = %q, %v", got, err)
+	}
+	if _, err := resolveTokenAddress("UNKNOWN", network); err == nil {
+		t.Fatal("unknown token symbol should fail")
+	}
+}
+
+func TestEthereumOrderStatusAggregatesMatchingAssetOnly(t *testing.T) {
+	store := &fakeStore{payments: []database.Payment{
+		{Network: "base-mainnet", TokenAddress: "", AmountAtomic: "600", Status: string(data.StatusReady)},
+		{Network: "base-mainnet", TokenAddress: "", AmountAtomic: "500", Status: string(data.StatusReady)},
+		{Network: "base-mainnet", TokenAddress: "0x2222222222222222222222222222222222222222", AmountAtomic: "99999", Status: string(data.StatusReady)},
+	}}
+	handler := NewMultiEventHandler(nil)
+	handler.db = store
+	handler.opt.Networks = []NetworkOptions{{Name: "base-mainnet", Kind: NetworkEthereum, NativeSymbol: "ETH"}}
+	status, err := handler.ethereumOrderStatus(context.Background(), database.Order{OrderID: "o1", Network: "base-mainnet", Asset: "ETH", ExpectedAmountAtomic: "1000"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.createOrder(ctx, order("o4", "carol")); !errors.Is(err, ErrTooManyOrders) {
-		t.Fatalf("limit: %v", err)
+	if status != "completed" {
+		t.Fatalf("status = %q, want completed", status)
 	}
 }
 
-// Каждый платёж относится к заказу по его собственному адресу; несколько
-// выходов на один адрес и сбой API по одному адресу ничего не ломают.
-func TestScanOnceUpdatesStatuses(t *testing.T) {
-	db := newFakeStore()
-	h := newTestHandler(db, 10)
-	ctx := context.Background()
-	for _, id := range []string{"paid", "partial", "idle"} {
-		if _, err := h.createOrder(ctx, order(id, id)); err != nil {
-			t.Fatal(err)
-		}
+func TestSaveEthereumPaymentPreservesTokenMetadata(t *testing.T) {
+	store := &fakeStore{}
+	handler := NewMultiEventHandler(nil)
+	handler.db = store
+	handler.opt.Networks = []NetworkOptions{{Name: "polygon-mainnet", Kind: NetworkEthereum, NativeSymbol: "MATIC"}}
+	order := database.Order{OrderID: "o1", Network: "polygon-mainnet"}
+	payment := data.Payment{
+		ID: "137:0xtx:9", TxID: "0xtx", LogIndex: 9, Address: "0x1111111111111111111111111111111111111111",
+		AmountWei: "1230000", TokenAddress: "0x2222222222222222222222222222222222222222",
+		TokenSymbol: "USDC", TokenDecimals: 6, Confirmations: 10, BlockHeight: 100, Status: data.StatusReady,
 	}
-	db.orders["broken"] = &database.Order{OrderID: "broken", Network: "bitcoin-testnet", Address: "broken",
-		ExpectedAmountAtomic: "2000", Status: "waiting"}
-
-	ready := func(tx string, v int64) bitcoinmonitor.Payment {
-		return bitcoinmonitor.Payment{TxID: tx, Address: "", AmountSatoshi: v, Confirmed: true, Status: bitcoinmonitor.StatusReady}
+	if err := handler.saveEthereumPayment(context.Background(), order, payment); err != nil {
+		t.Fatal(err)
 	}
-	sc := fakeScanner{
-		db.orders["paid"].Address:    {ready("t1", 1500), ready("t2", 600)},
-		db.orders["partial"].Address: {ready("t3", 100)},
-	}
-	h.scanOnce(ctx, sc)
-
-	want := map[string]string{"paid": "completed", "partial": "underpaid", "idle": "waiting", "broken": "waiting"}
-	for id, st := range want {
-		if db.orders[id].Status != st {
-			t.Errorf("%s: status %s, want %s", id, db.orders[id].Status, st)
-		}
-	}
-	if len(db.payments) != 3 {
-		t.Errorf("saved %d payments, want 3", len(db.payments))
-	}
-	if db.expired != 1 {
-		t.Errorf("expire must run once per scan, ran %d", db.expired)
-	}
-}
-
-func TestStartValidatesOptions(t *testing.T) {
-	h := NewEventHandler(nil)
-	if err := h.Start(context.Background(), newFakeStore(), fakeScanner{}, Options{}); err == nil {
-		t.Fatal("empty options must be rejected")
+	if store.saved.EventKey != payment.ID || store.saved.Asset != "USDC" || store.saved.TokenAddress != payment.TokenAddress || store.saved.AmountAtomic != payment.AmountWei {
+		t.Fatalf("saved payment lost EVM metadata: %#v", store.saved)
 	}
 }

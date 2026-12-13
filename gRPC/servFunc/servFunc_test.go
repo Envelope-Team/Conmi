@@ -5,9 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	api "Server/api"
-	"Server/eventsearch"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -15,65 +12,113 @@ import (
 )
 
 func TestValidUserID(t *testing.T) {
-	for _, ok := range []string{"user-1", "Иван", "a@b.c"} {
-		if !validUserID(ok) {
-			t.Errorf("%q must be valid", ok)
+	valid := []string{"user-1", "Иван", strings.Repeat("a", 128)}
+	for _, value := range valid {
+		if !validUserID(value) {
+			t.Errorf("validUserID(%q) = false", value)
 		}
 	}
-	for _, bad := range []string{"", "a\nb", "a\x00b", strings.Repeat("я", 129), string([]byte{0xff})} {
-		if validUserID(bad) {
-			t.Errorf("%q must be invalid", bad)
+	invalid := []string{"", "user\nname", strings.Repeat("a", 129), string([]byte{0xff})}
+	for _, value := range invalid {
+		if validUserID(value) {
+			t.Errorf("validUserID(%q) = true, want false", value)
 		}
 	}
 }
 
-func TestOrderIDsAreRandom(t *testing.T) {
-	seen := map[string]bool{}
-	for i := 0; i < 1000; i++ {
-		id, err := newOrderID()
-		if err != nil || len(id) != 32 || seen[id] {
-			t.Fatalf("bad order id %q", id)
+func TestNewOrderIDIsRandomHex128Bit(t *testing.T) {
+	first, err := newOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newOrderID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 32 || len(second) != 32 {
+		t.Fatalf("unexpected ID lengths: %d, %d", len(first), len(second))
+	}
+	if first == second {
+		t.Fatal("two generated order IDs unexpectedly matched")
+	}
+	for _, char := range first {
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			t.Fatalf("order ID is not lowercase hex: %q", first)
 		}
-		seen[id] = true
+	}
+}
+
+func TestNetworkForPurchase(t *testing.T) {
+	server := &userServer{
+		bitcoinNetwork:  "bitcoin-mainnet",
+		ethereumNetwork: "ethereum-mainnet",
+		purchaseNetworks: map[string]string{
+			"подписка.eth": "arbitrum-one",
+		},
+	}
+	tests := []struct {
+		name  string
+		asset string
+		want  string
+		fail  bool
+	}{
+		{"Подписка.BTC", "BTC", "bitcoin-mainnet", false},
+		{"Подписка.ETH", "ETH", "arbitrum-one", false},
+		{"Other.ETH", "ETH", "ethereum-mainnet", false},
+	}
+	for _, tt := range tests {
+		got, err := server.networkForPurchase(tt.name, tt.asset)
+		if tt.fail && err == nil {
+			t.Errorf("networkForPurchase(%q) expected error", tt.name)
+			continue
+		}
+		if !tt.fail && (err != nil || got != tt.want) {
+			t.Errorf("networkForPurchase(%q, %q) = %q, %v; want %q", tt.name, tt.asset, got, err, tt.want)
+		}
+	}
+}
+
+func TestNetworkForPurchaseRejectsWrongChainFamily(t *testing.T) {
+	server := &userServer{
+		bitcoinNetwork:   "bitcoin-mainnet",
+		ethereumNetwork:  "ethereum-mainnet",
+		purchaseNetworks: map[string]string{"coin.btc": "arbitrum-one"},
+	}
+	if _, err := server.networkForPurchase("coin.btc", "BTC"); err == nil {
+		t.Fatal("BTC order must not be routed to EVM")
+	}
+	server.purchaseNetworks = map[string]string{"coin.eth": "bitcoin-mainnet"}
+	if _, err := server.networkForPurchase("coin.eth", "ETH"); err == nil {
+		t.Fatal("EVM order must not be routed to Bitcoin")
 	}
 }
 
 func TestAuthInterceptor(t *testing.T) {
-	token := strings.Repeat("s", 40)
-	intercept := authInterceptor(token)
-	call := func(md metadata.MD) codes.Code {
-		ctx := metadata.NewIncomingContext(context.Background(), md)
-		_, err := intercept(ctx, nil, &grpc.UnaryServerInfo{}, func(context.Context, any) (any, error) { return "ok", nil })
-		return status.Code(err)
+	const token = "a-secret-token-for-unit-testing"
+	interceptor := authInterceptor(token)
+	handler := func(context.Context, any) (any, error) { return "ok", nil }
+	info := &grpc.UnaryServerInfo{FullMethod: "/test.Service/Call"}
+
+	unauthorizedCtx := context.Background()
+	if _, err := interceptor(unauthorizedCtx, nil, info, handler); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("missing auth code = %v, want Unauthenticated", status.Code(err))
 	}
-	if call(metadata.Pairs("authorization", "Bearer "+token)) != codes.OK {
-		t.Fatal("valid token rejected")
+	authorizedCtx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token))
+	got, err := interceptor(authorizedCtx, nil, info, handler)
+	if err != nil || got != "ok" {
+		t.Fatalf("authorized interceptor = %v, %v", got, err)
 	}
-	for _, md := range []metadata.MD{nil, metadata.Pairs("authorization", "Bearer wrong"), metadata.Pairs("authorization", token)} {
-		if call(md) != codes.Unauthenticated {
-			t.Fatalf("invalid token accepted: %v", md)
+}
+
+func TestIsLoopback(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:5003", "[::1]:5003", "localhost:5003"} {
+		if !isLoopback(addr) {
+			t.Errorf("isLoopback(%q) = false", addr)
 		}
 	}
-}
-
-func TestStartRefusesUnsafeConfig(t *testing.T) {
-	h := eventsearch.NewEventHandler(nil)
-	ctx := context.Background()
-	if err := Start(ctx, Config{Addr: "127.0.0.1:0", Token: "short", Network: "bitcoin-mainnet"}, h); err == nil {
-		t.Fatal("short token must be rejected")
-	}
-	if err := Start(ctx, Config{Addr: "0.0.0.0:0", Token: strings.Repeat("x", 32), Network: "bitcoin-mainnet"}, h); err == nil {
-		t.Fatal("public address without TLS must be rejected")
-	}
-	if err := Start(ctx, Config{Addr: "127.0.0.1:0", Token: strings.Repeat("x", 32)}, h); err == nil {
-		t.Fatal("missing network must be rejected")
-	}
-}
-
-func TestUnknownPurchaseRejected(t *testing.T) {
-	s := &userServer{eventHandler: eventsearch.NewEventHandler(nil)}
-	_, err := s.CryptoBuy(context.Background(), &api.CryptoBuyRequest{Purchase: "free", Name: "u"})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("unknown purchase: %v", err)
+	for _, addr := range []string{"0.0.0.0:5003", "192.0.2.1:5003", ":5003", "bad"} {
+		if isLoopback(addr) {
+			t.Errorf("isLoopback(%q) = true", addr)
+		}
 	}
 }

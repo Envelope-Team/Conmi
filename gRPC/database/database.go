@@ -2,10 +2,12 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"Server/cryptowallet/data"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -36,12 +38,20 @@ type Order struct {
 // Payment — обнаруженная блокчейн-транзакция
 // или отдельное событие перевода.
 type Payment struct {
-	ID            int64
-	Network       string
-	TxID          string
-	EventIndex    int64
+	ID         int64
+	Network    string
+	TxID       string
+	EventIndex int64
+	// EventKey uniquely identifies a blockchain event within a transaction.
+	// For Bitcoin it is typically "vout:<index>"; for EVM it is Payment.ID,
+	// which distinguishes native, ERC-20 and internal trace events.
+	EventKey      string
 	OrderID       string
 	Address       string
+	Asset         string
+	TokenAddress  string
+	TokenSymbol   string
+	TokenDecimals int16
 	AmountAtomic  string
 	Confirmations int64
 	BlockHeight   int64
@@ -240,11 +250,16 @@ func (s *Store) Migrate(ctx context.Context) error {
 		network TEXT NOT NULL,
 		txid TEXT NOT NULL,
 		event_index BIGINT NOT NULL,
+		event_key TEXT NOT NULL DEFAULT '',
 
 		order_id TEXT NOT NULL
 			REFERENCES payment_orders(order_id),
 
 		address TEXT NOT NULL,
+		asset TEXT NOT NULL DEFAULT '',
+		token_address TEXT NOT NULL DEFAULT '',
+		token_symbol TEXT NOT NULL DEFAULT '',
+		token_decimals SMALLINT NOT NULL DEFAULT 0 CHECK (token_decimals BETWEEN 0 AND 255),
 		amount_atomic NUMERIC(78,0) NOT NULL
 			CHECK (amount_atomic > 0),
 
@@ -254,9 +269,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		status TEXT NOT NULL,
 
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-		UNIQUE (network, txid, event_index)
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)
 	`
 
@@ -266,6 +279,31 @@ func (s *Store) Migrate(ctx context.Context) error {
 			"create payment_transactions: %w",
 			err,
 		)
+	}
+
+	// Extend existing databases without discarding saved Bitcoin payments.
+	// The old UNIQUE(network, txid, event_index) constraint cannot distinguish
+	// an EVM native transfer from an ERC-20 log with the same numeric index.
+	// event_key provides a stable identity for every kind of event.
+	paymentMigrations := []string{
+		`ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS event_key TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS asset TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS token_address TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS token_symbol TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE payment_transactions ADD COLUMN IF NOT EXISTS token_decimals SMALLINT NOT NULL DEFAULT 0`,
+		`UPDATE payment_transactions SET event_key = 'legacy:' || event_index::TEXT WHERE event_key = ''`,
+		`ALTER TABLE payment_transactions DROP CONSTRAINT IF EXISTS payment_transactions_network_txid_event_index_key`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_payment_event_key ON payment_transactions(network, txid, event_key)`,
+		`CREATE TABLE IF NOT EXISTS evm_network_checkpoints (
+			network TEXT PRIMARY KEY,
+			checkpoint JSONB NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+	}
+	for _, query := range paymentMigrations {
+		if _, err := s.pool.Exec(ctx, query); err != nil {
+			return fmt.Errorf("payment/checkpoint migration: %w", err)
+		}
 	}
 
 	indexes := []string{
@@ -291,17 +329,29 @@ func (s *Store) Migrate(ctx context.Context) error {
 	// Уникальные адреса оплаты.
 	// Раньше все заказы получали адрес с индексом 1. Платёж нельзя было
 	// привязать к заказу, и любой старый перевод на этот адрес «оплачивал»
-	// новые заказы. Теперь индекс берётся из последовательности PostgreSQL:
-	// nextval() атомарен и никогда не выдаёт одно значение дважды, даже при
-	// параллельных запросах и откате транзакции. Уникальные ограничения на
-	// индекс и на адрес — вторая линия защиты.
-	// Последовательность начинается с 2, потому что индекс 1 уже использовался
-	// старым кодом, и этот адрес мог быть выдан клиентам.
+	// новые заказы. Теперь индекс выделяется атомарным UPSERT-счётчиком отдельно
+	// для каждой сети. Это не позволяет заказам в одной сети расходовать gap
+	// limit адресов другого кошелька/сети. Уникальные ограничения на индекс и
+	// адрес — дополнительная защита от повторной выдачи.
+	// Счётчики начинаются с 2, потому что индекс 1 уже использовался старым кодом.
 	addressSQL := []string{
+		// Keep the legacy sequence for compatibility with older application versions.
 		`CREATE SEQUENCE IF NOT EXISTS address_index_seq START WITH 2 MAXVALUE 2147483647`,
 		`ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS derivation_index BIGINT`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_orders_derivation ON payment_orders(network, derivation_index)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS uniq_orders_address ON payment_orders(network, address)`,
+		// Independent counters prevent BTC orders from consuming ETH derivation
+		// indexes (and vice versa). EVM chains also have separate counters because
+		// the same Ethereum address is valid on each chain independently.
+		`CREATE TABLE IF NOT EXISTS address_index_counters (
+			network TEXT PRIMARY KEY,
+			next_index BIGINT NOT NULL CHECK (next_index BETWEEN 2 AND 2147483648)
+		)`,
+		`INSERT INTO address_index_counters(network, next_index)
+		 SELECT network, GREATEST(COALESCE(MAX(derivation_index), 1) + 1, 2)
+		 FROM payment_orders WHERE derivation_index IS NOT NULL GROUP BY network
+		 ON CONFLICT (network) DO UPDATE
+		 SET next_index = GREATEST(address_index_counters.next_index, EXCLUDED.next_index)`,
 	}
 	for _, query := range addressSQL {
 		if _, err := s.pool.Exec(ctx, query); err != nil {
@@ -321,9 +371,24 @@ func (s *Store) CreateOrderWithAddress(
 	o Order,
 	derive func(index uint32) (string, error),
 ) (Order, error) {
+	if o.Network == "" {
+		return Order{}, fmt.Errorf("network is required to allocate an address index")
+	}
 	var index int64
-	if err := s.pool.QueryRow(ctx, `SELECT nextval('address_index_seq')`).Scan(&index); err != nil {
-		return Order{}, fmt.Errorf("allocate address index: %w", err)
+	if err := s.pool.QueryRow(ctx, `
+		INSERT INTO address_index_counters(network, next_index)
+		VALUES ($1, 3)
+		ON CONFLICT (network) DO UPDATE
+		SET next_index = address_index_counters.next_index + 1
+		WHERE address_index_counters.next_index < 2147483648
+		RETURNING next_index - 1`, o.Network).Scan(&index); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Order{}, fmt.Errorf("address derivation index exhausted for network %s", o.Network)
+		}
+		return Order{}, fmt.Errorf("allocate address index for network %s: %w", o.Network, err)
+	}
+	if index < 2 || index >= 2147483648 {
+		return Order{}, fmt.Errorf("allocated address index %d is outside the supported range", index)
 	}
 	address, err := derive(uint32(index))
 	if err != nil {
@@ -572,80 +637,62 @@ func (s *Store) SavePayment(
 	ctx context.Context,
 	p Payment,
 ) (int64, error) {
-
-	if p.Network == "" ||
-		p.TxID == "" ||
-		p.OrderID == "" ||
-		p.Address == "" {
+	if p.Network == "" || p.TxID == "" || p.OrderID == "" || p.Address == "" {
 		return 0, fmt.Errorf("required payment fields are missing")
 	}
-
-	if p.EventIndex < 0 ||
-		p.Confirmations < 0 ||
-		p.BlockHeight < 0 {
+	if p.EventIndex < 0 || p.Confirmations < 0 || p.BlockHeight < 0 {
 		return 0, fmt.Errorf("invalid payment numeric fields")
 	}
-
 	amount, err := parseAtomic(p.AmountAtomic)
 	if err != nil {
 		return 0, err
 	}
+	if p.EventKey == "" {
+		p.EventKey = fmt.Sprintf("legacy:%d", p.EventIndex)
+	}
+	if p.Asset == "" {
+		if p.TokenSymbol != "" {
+			p.Asset = p.TokenSymbol
+		} else {
+			p.Asset = "native"
+		}
+	}
 
 	query := `
 	INSERT INTO payment_transactions (
-		network,
-		txid,
-		event_index,
-		order_id,
-		address,
-		amount_atomic,
-		confirmations,
-		block_height,
-		status
+		network, txid, event_index, event_key, order_id, address,
+		asset, token_address, token_symbol, token_decimals,
+		amount_atomic, confirmations, block_height, status
 	)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-
-	ON CONFLICT (network, txid, event_index)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+	ON CONFLICT (network, txid, event_key)
 	DO UPDATE SET
 		confirmations = EXCLUDED.confirmations,
 		block_height = EXCLUDED.block_height,
 		status = EXCLUDED.status,
+		asset = EXCLUDED.asset,
+		token_address = EXCLUDED.token_address,
+		token_symbol = EXCLUDED.token_symbol,
+		token_decimals = EXCLUDED.token_decimals,
 		updated_at = NOW()
-
-	WHERE
-		payment_transactions.order_id = EXCLUDED.order_id
-		AND payment_transactions.address = EXCLUDED.address
-		AND payment_transactions.amount_atomic = EXCLUDED.amount_atomic
-
-	RETURNING id
-	`
+	WHERE payment_transactions.order_id = EXCLUDED.order_id
+	  AND payment_transactions.address = EXCLUDED.address
+	  AND payment_transactions.amount_atomic = EXCLUDED.amount_atomic
+	RETURNING id`
 
 	var id int64
-
 	err = s.pool.QueryRow(
-		ctx,
-		query,
-		p.Network,
-		p.TxID,
-		p.EventIndex,
-		p.OrderID,
-		p.Address,
-		amount,
-		p.Confirmations,
-		p.BlockHeight,
-		p.Status,
+		ctx, query,
+		p.Network, p.TxID, p.EventIndex, p.EventKey, p.OrderID, p.Address,
+		p.Asset, p.TokenAddress, p.TokenSymbol, p.TokenDecimals,
+		amount, p.Confirmations, p.BlockHeight, p.Status,
 	).Scan(&id)
-
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf(
-			"transaction already exists with different payment data",
-		)
+		return 0, fmt.Errorf("transaction already exists with different payment data")
 	}
-
 	if err != nil {
 		return 0, err
 	}
-
 	return id, nil
 }
 
@@ -661,8 +708,13 @@ func (s *Store) ListPaymentsByOrder(
 		network,
 		txid,
 		event_index,
+		event_key,
 		order_id,
 		address,
+		asset,
+		token_address,
+		token_symbol,
+		token_decimals,
 		amount_atomic::TEXT,
 		confirmations,
 		block_height,
@@ -690,8 +742,13 @@ func (s *Store) ListPaymentsByOrder(
 			&p.Network,
 			&p.TxID,
 			&p.EventIndex,
+			&p.EventKey,
 			&p.OrderID,
 			&p.Address,
+			&p.Asset,
+			&p.TokenAddress,
+			&p.TokenSymbol,
+			&p.TokenDecimals,
 			&p.AmountAtomic,
 			&p.Confirmations,
 			&p.BlockHeight,
@@ -707,6 +764,52 @@ func (s *Store) ListPaymentsByOrder(
 	}
 
 	return payments, rows.Err()
+}
+
+// SaveNetworkCheckpoint persists one EVM network's scan cursor and reorg state.
+func (s *Store) SaveNetworkCheckpoint(ctx context.Context, checkpoint data.NetworkCheckpoint) error {
+	if checkpoint.Network == "" {
+		return fmt.Errorf("checkpoint network is required")
+	}
+	encoded, err := json.Marshal(checkpoint)
+	if err != nil {
+		return fmt.Errorf("encode EVM checkpoint: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO evm_network_checkpoints(network, checkpoint, updated_at)
+		VALUES ($1, $2::jsonb, NOW())
+		ON CONFLICT (network) DO UPDATE
+		SET checkpoint = EXCLUDED.checkpoint, updated_at = NOW()`,
+		checkpoint.Network, string(encoded))
+	if err != nil {
+		return fmt.Errorf("save EVM checkpoint %s: %w", checkpoint.Network, err)
+	}
+	return nil
+}
+
+// LoadNetworkCheckpoints restores the persisted EVM scan state for all networks.
+func (s *Store) LoadNetworkCheckpoints(ctx context.Context) ([]data.NetworkCheckpoint, error) {
+	rows, err := s.pool.Query(ctx, `SELECT checkpoint FROM evm_network_checkpoints ORDER BY network`)
+	if err != nil {
+		return nil, fmt.Errorf("load EVM checkpoints: %w", err)
+	}
+	defer rows.Close()
+	var result []data.NetworkCheckpoint
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var checkpoint data.NetworkCheckpoint
+		if err := json.Unmarshal(raw, &checkpoint); err != nil {
+			return nil, fmt.Errorf("decode EVM checkpoint: %w", err)
+		}
+		result = append(result, checkpoint)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // Prepare создаёт базу данных под учётной записью администратора.

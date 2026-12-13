@@ -45,7 +45,7 @@ func main() {
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("GRPC_TOKEN"))
 	//fmt.Println(os.Getenv("GRPC_TOKEN"))
 	response, err := api.NewCryptoServiceClient(conn).CryptoBuy(ctx, &api.CryptoBuyRequest{
-		Purchase: "Подписка",
+		Purchase: "Подписка.ETH",
 		Name:     "test-user",
 	})
 	if err != nil {

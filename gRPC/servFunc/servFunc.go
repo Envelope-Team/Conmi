@@ -25,46 +25,47 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// Config — настройки gRPC-сервера (заполняются из переменных окружения в main).
+// Config contains the gRPC server and payment-network routing settings.
 type Config struct {
-	// Адрес прослушивания. Раньше сервер слушал ":5003", то есть ВСЕ сетевые
-	// интерфейсы: любой, кто достучится до порта, мог создавать заказы.
-	// По умолчанию теперь только 127.0.0.1:5003.
-	Addr string
-	// Общий секрет для клиентов (заголовок authorization: Bearer <токен>).
-	// Раньше авторизации не было вовсе.
-	Token string
-	// Сертификат и ключ TLS. Раньше соединение шло открытым текстом. Без TLS
-	// сервер теперь соглашается слушать только loopback.
-	TLSCert, TLSKey string
-	// Сеть заказов (cryptowallet.Network.Name), например "bitcoin-mainnet".
+	Addr    string
+	Token   string
+	TLSCert string
+	TLSKey  string
+
+	// Network is the Bitcoin/default network. Existing clients which only send
+	// a purchase name continue to receive Bitcoin orders by default.
 	Network string
+	// EthereumNetwork is the default EVM network used by ETH-denominated
+	// catalog products when PurchaseNetworks has no explicit mapping.
+	EthereumNetwork string
+	// PurchaseNetworks optionally maps the exact catalog purchase name to a
+	// configured network name. This is how one product can select Arbitrum,
+	// Base, Polygon, etc. without changing the protobuf request.
+	PurchaseNetworks map[string]string
+	// PurchaseAssets optionally overrides the asset recorded for a product.
+	// For example, map an EVM-native product to MATIC on Polygon instead of ETH.
+	PurchaseAssets map[string]string
 }
 
-// Каталог товаров. Цена определяется ТОЛЬКО на сервере.
-// Раньше поле purchase из запроса игнорировалось, клиенту всегда сообщалась
-// цена 5, а в заказ записывалось 100000 сатоши: клиент видел одну сумму, а
-// система ждала другую. Теперь неизвестный товар отклоняется, а в ответе та же
-// сумма, что и в заказе, в сатоши.
-// Сеть заказа задаётся конфигурацией сервера (BTC_NETWORK), а не каталогом.
 type product struct {
 	Asset        string
-	AmountAtomic int64 // сумма в минимальных единицах (сатоши)
+	AmountAtomic int64
 }
 
 var catalog = map[string]product{
-	"Подписка": {Asset: "BTC", AmountAtomic: 2000},
+	"Подписка.BTC": {Asset: "BTC", AmountAtomic: 2000},
+	"Подписка.ETH": {Asset: "ETH", AmountAtomic: 2000},
 }
 
 type userServer struct {
 	api.UnimplementedCryptoServiceServer
-	eventHandler *eventsearch.EventHandler
-	network      string
+	eventHandler     *eventsearch.EventHandler
+	bitcoinNetwork   string
+	ethereumNetwork  string
+	purchaseNetworks map[string]string
+	purchaseAssets   map[string]string
 }
 
-// Проверка идентификатора пользователя: 1–128 символов UTF-8 без управляющих
-// символов. Раньше принималось что угодно, включая пустую строку и мегабайтные
-// строки с переводами строк, которые попадали в базу и в логи.
 func validUserID(s string) bool {
 	if s == "" || len(s) > 512 || !utf8.ValidString(s) || utf8.RuneCountInString(s) > 128 {
 		return false
@@ -77,9 +78,6 @@ func validUserID(s string) bool {
 	return true
 }
 
-// Случайный идентификатор заказа (128 бит из криптостойкого генератора).
-// Раньше OrderID был захардкожен как "2": второй и последующие заказы падали
-// на конфликте первичного ключа, но клиент всё равно получал реквизиты оплаты.
 func newOrderID() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -88,9 +86,48 @@ func newOrderID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// CryptoBuy создаёт заказ и возвращает адрес и сумму для оплаты.
+func normalizePurchaseName(name string) string {
+	return strings.TrimSpace(name)
+}
+
+func (s *userServer) assetForPurchase(purchase string, item product) string {
+	key := strings.ToLower(normalizePurchaseName(purchase))
+	if asset := strings.TrimSpace(s.purchaseAssets[key]); asset != "" {
+		return asset
+	}
+	return item.Asset
+}
+
+func (s *userServer) networkForPurchase(purchase, asset string) (string, error) {
+	key := strings.ToLower(normalizePurchaseName(purchase))
+	mappedNetwork := strings.TrimSpace(s.purchaseNetworks[key])
+	if strings.EqualFold(asset, "BTC") {
+		if s.bitcoinNetwork == "" {
+			return "", errors.New("Bitcoin network is not configured")
+		}
+		if mappedNetwork != "" && !strings.EqualFold(mappedNetwork, s.bitcoinNetwork) {
+			return "", fmt.Errorf("BTC-покупка %q не может быть направлена в EVM-сеть %q", purchase, mappedNetwork)
+		}
+		return s.bitcoinNetwork, nil
+	}
+	if mappedNetwork != "" {
+		if strings.EqualFold(mappedNetwork, s.bitcoinNetwork) {
+			return "", fmt.Errorf("EVM-покупка %q не может быть направлена в Bitcoin-сеть %q", purchase, mappedNetwork)
+		}
+		return mappedNetwork, nil
+	}
+	if s.ethereumNetwork == "" {
+		return "", fmt.Errorf("для актива %s не задана EVM-сеть по умолчанию", asset)
+	}
+	return s.ethereumNetwork, nil
+}
+
+// CryptoBuy creates the order and returns its payment address and amount.
+// The network comes from the server-side product routing table, never from an
+// untrusted client-supplied network string.
 func (s *userServer) CryptoBuy(ctx context.Context, req *api.CryptoBuyRequest) (*api.CryptoCheque, error) {
-	item, ok := catalog[req.GetPurchase()]
+	purchase := normalizePurchaseName(req.GetPurchase())
+	item, ok := catalog[purchase]
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "unknown purchase")
 	}
@@ -98,12 +135,18 @@ func (s *userServer) CryptoBuy(ctx context.Context, req *api.CryptoBuyRequest) (
 	if !validUserID(userID) {
 		return nil, status.Error(codes.InvalidArgument, "invalid name")
 	}
+	asset := s.assetForPurchase(purchase, item)
+	network, err := s.networkForPurchase(purchase, asset)
+	if err != nil {
+		log.Printf("CryptoBuy: выбор сети для покупки %q: %v", purchase, err)
+		return nil, status.Error(codes.FailedPrecondition, "payment network is not configured")
+	}
 	orderID, err := newOrderID()
 	if err != nil {
 		log.Printf("CryptoBuy: генерация ID заказа: %v", err)
 		return nil, status.Error(codes.Internal, "internal error")
 	}
-	// Буфер 1: обработчик не заблокируется, даже если клиент уже ушёл.
+
 	reply := make(chan eventsearch.Result, 1)
 	event := eventsearch.Event{
 		Type:   eventsearch.EventNewOrder,
@@ -111,40 +154,35 @@ func (s *userServer) CryptoBuy(ctx context.Context, req *api.CryptoBuyRequest) (
 		Data: database.Order{
 			OrderID:              orderID,
 			UserID:               userID,
-			Network:              s.network,
-			Asset:                item.Asset,
+			Network:              network,
+			Asset:                asset,
 			ExpectedAmountAtomic: fmt.Sprint(item.AmountAtomic),
 		},
 		Reply: reply,
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := s.eventHandler.Publish(ctx, event); err != nil {
+	if err := s.eventHandler.Publish(requestCtx, event); err != nil {
 		if errors.Is(err, eventsearch.ErrBusy) {
 			return nil, status.Error(codes.Unavailable, "server busy, retry later")
 		}
 		return nil, status.FromContextError(err).Err()
 	}
-	// Чек отдаём только после того, как заказ действительно сохранён в базе.
 	select {
-	case res := <-reply:
-		if errors.Is(res.Err, eventsearch.ErrTooManyOrders) {
+	case result := <-reply:
+		if errors.Is(result.Err, eventsearch.ErrTooManyOrders) {
 			return nil, status.Error(codes.ResourceExhausted, "too many open orders, retry later")
 		}
-		if res.Err != nil {
-			// Подробности ошибки (SQL, адреса) клиенту не раскрываем, они в логе сервера.
+		if result.Err != nil {
 			return nil, status.Error(codes.Internal, "order was not created")
 		}
-		// В лог пишем только ID заказа, без имени пользователя (персональные данные).
-		log.Printf("CryptoBuy: выдан заказ %s", res.Order.OrderID)
-		return &api.CryptoCheque{AccNumber: res.Order.Address, Price: item.AmountAtomic}, nil
-	case <-ctx.Done():
-		return nil, status.FromContextError(ctx.Err()).Err()
+		log.Printf("CryptoBuy: выдан заказ %s для сети %s", result.Order.OrderID, result.Order.Network)
+		return &api.CryptoCheque{AccNumber: result.Order.Address, Price: item.AmountAtomic}, nil
+	case <-requestCtx.Done():
+		return nil, status.FromContextError(requestCtx.Err()).Err()
 	}
 }
 
-// authInterceptor пропускает только запросы с верным токеном.
-// Сравнение за постоянное время: по времени ответа нельзя подобрать токен посимвольно.
 func authInterceptor(token string) grpc.UnaryServerInterceptor {
 	expected := []byte("Bearer " + token)
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
@@ -169,22 +207,39 @@ func isLoopback(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Start запускает gRPC-сервер и останавливает его при отмене ctx.
-func Start(ctx context.Context, cfg Config, e *eventsearch.EventHandler) error {
+// Start starts the single gRPC server used by both Bitcoin and EVM orders.
+func Start(ctx context.Context, cfg Config, handler *eventsearch.EventHandler) error {
 	if len(cfg.Token) < 32 {
 		return errors.New("GRPC_TOKEN должен быть не короче 32 символов")
 	}
-	if cfg.Network == "" {
-		return errors.New("сеть заказов не задана")
+	if strings.TrimSpace(cfg.Network) == "" {
+		return errors.New("Bitcoin/default network is not configured")
+	}
+	if handler == nil {
+		return errors.New("event handler is nil")
+	}
+	if cfg.Addr == "" {
+		cfg.Addr = "127.0.0.1:5003"
 	}
 	useTLS := cfg.TLSCert != "" || cfg.TLSKey != ""
+	if (cfg.TLSCert == "") != (cfg.TLSKey == "") {
+		return errors.New("GRPC_TLS_CERT и GRPC_TLS_KEY должны задаваться вместе")
+	}
 	if !useTLS && !isLoopback(cfg.Addr) {
 		return fmt.Errorf("адрес %s доступен из сети: задайте GRPC_TLS_CERT и GRPC_TLS_KEY или слушайте 127.0.0.1", cfg.Addr)
 	}
+
+	purchaseNetworks := make(map[string]string, len(cfg.PurchaseNetworks))
+	for purchase, network := range cfg.PurchaseNetworks {
+		purchaseNetworks[strings.ToLower(normalizePurchaseName(purchase))] = strings.TrimSpace(network)
+	}
+	purchaseAssets := make(map[string]string, len(cfg.PurchaseAssets))
+	for purchase, asset := range cfg.PurchaseAssets {
+		purchaseAssets[strings.ToLower(normalizePurchaseName(purchase))] = strings.TrimSpace(asset)
+	}
+
 	opts := []grpc.ServerOption{
 		grpc.UnaryInterceptor(authInterceptor(cfg.Token)),
-		// Запрос CryptoBuy занимает сотни байт. Лимит 16 КиБ вместо стандартных
-		// 4 МиБ не даёт тратить память сервера огромными сообщениями.
 		grpc.MaxRecvMsgSize(16 << 10),
 		grpc.ConnectionTimeout(10 * time.Second),
 	}
@@ -195,17 +250,22 @@ func Start(ctx context.Context, cfg Config, e *eventsearch.EventHandler) error {
 		}
 		opts = append(opts, grpc.Creds(creds))
 	}
-	lis, err := net.Listen("tcp", cfg.Addr)
+	listener, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("прослушивание %s: %w", cfg.Addr, err)
 	}
 	grpcServer := grpc.NewServer(opts...)
-	api.RegisterCryptoServiceServer(grpcServer, &userServer{eventHandler: e, network: cfg.Network})
-	// Корректная остановка по сигналу: дожидаемся завершения текущих запросов.
+	api.RegisterCryptoServiceServer(grpcServer, &userServer{
+		eventHandler:     handler,
+		bitcoinNetwork:   cfg.Network,
+		ethereumNetwork:  cfg.EthereumNetwork,
+		purchaseNetworks: purchaseNetworks,
+		purchaseAssets:   purchaseAssets,
+	})
 	go func() {
 		<-ctx.Done()
 		grpcServer.GracefulStop()
 	}()
 	log.Printf("gRPC сервер слушает %s (TLS: %v)", cfg.Addr, useTLS)
-	return grpcServer.Serve(lis)
+	return grpcServer.Serve(listener)
 }
