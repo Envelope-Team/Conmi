@@ -95,6 +95,17 @@ type rpcResponse struct {
 	Error   *rpcError       `json:"error,omitempty"`
 }
 
+// rpcBlockHeader is used for eth_getBlockByNumber(..., false), where
+// JSON-RPC returns transaction hashes rather than full transaction objects.
+// Reorg and finality checks only need the block number and hash metadata.
+type rpcBlockHeader struct {
+	Number     string `json:"number"`
+	Hash       string `json:"hash"`
+	ParentHash string `json:"parentHash"`
+}
+
+// rpcBlock is used for eth_getBlockByNumber(..., true), which returns
+// full transaction objects needed by the native-transfer scanner.
 type rpcBlock struct {
 	Number       string           `json:"number"`
 	Hash         string           `json:"hash"`
@@ -574,10 +585,10 @@ func (ns *networkState) getTipHeight(ctx context.Context, m *Monitor) (uint64, e
 	return parseHexUint64(result)
 }
 
-func (ns *networkState) getBlock(ctx context.Context, m *Monitor, blockTag string) (rpcBlock, error) {
-	var block rpcBlock
+func (ns *networkState) getBlock(ctx context.Context, m *Monitor, blockTag string) (rpcBlockHeader, error) {
+	var block rpcBlockHeader
 	if err := ns.call(ctx, m, "eth_getBlockByNumber", []any{blockTag, false}, &block); err != nil {
-		return rpcBlock{}, err
+		return rpcBlockHeader{}, err
 	}
 	return block, nil
 }
